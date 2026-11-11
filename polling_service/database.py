@@ -314,7 +314,8 @@ def _instance_version(process_instance, supabase, tenant_id) -> Optional[str]:
     rows = (
         supabase.table("proc_def_version").select("arcv_id,is_draft")
         .eq("proc_def_id", process_instance.get_def_id().lower()).eq("tenant_id", tenant_id)
-        .order("version", desc=True).execute().data
+        # newest = saved last; version is text ('9.0' > '10.0'), so ordering by it pinned new instances to 9.0
+        .order("timeStamp", desc=True).execute().data
         or []
     )
     released = [r for r in rows if not r.get("is_draft")]
@@ -390,7 +391,7 @@ def fetch_process_definition_latest_version(def_id, tenant_id: Optional[str] = N
             tenant_id = subdomain
 
 
-        response = supabase.table('proc_def_version').select('*').eq('proc_def_id', def_id.lower()).eq('tenant_id', tenant_id).order('version', desc=True).execute()
+        response = supabase.table('proc_def_version').select('*').eq('proc_def_id', def_id.lower()).eq('tenant_id', tenant_id).order('timeStamp', desc=True).execute()  # newest saved, not text-max version
         
         if response.data and len(response.data) > 0:
             return response.data[0]

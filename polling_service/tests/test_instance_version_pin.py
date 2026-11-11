@@ -92,3 +92,15 @@ def test_pinned_older_version_is_loaded_newest_falls_back_to_current(db_mod):
     # a draft never pins
     assert db_mod._pinned_version_rows(db, "p", "p_3.0", "t") == []
     assert db_mod._pinned_version_rows(db, "p", None, "t") == []
+
+
+def test_new_instance_gets_newest_saved_version_not_text_max(db_mod):
+    # version is text: '9.0' > '10.0' as text, so ordering by version pinned every new instance to 9.0
+    # once a definition reached ten versions (the saves after 9.0 never ran). Newest = saved last.
+    v9 = {**V1, "arcv_id": "p_9.0", "version": "9.0", "timeStamp": "2026-11-09T18:11:48"}
+    v10 = {**V2, "arcv_id": "p_10.0", "version": "10.0", "timeStamp": "2026-11-10T17:14:04"}
+    v21 = {**V2, "arcv_id": "p_21.0", "version": "21.0", "timeStamp": "2026-11-11T05:00:00"}
+    db = _DB({"proc_def_version": [v9, v10], "bpm_proc_inst": []})
+    assert db_mod._instance_version(_Inst("p.3"), db, "t") == "p_10.0"
+    db = _DB({"proc_def_version": [v21, v9, v10, {**DRAFT, "timeStamp": "2026-11-11T06:00:00"}], "bpm_proc_inst": []})
+    assert db_mod._instance_version(_Inst("p.4"), db, "t") == "p_21.0"
