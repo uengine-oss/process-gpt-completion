@@ -1260,3 +1260,200 @@ async def test_nl_condition_applies_with_whitespace_and_case_and_isMet_key(wipro
         sequence_condition_data=sequence_condition_data,
     )
     assert [p.get("nextActivityId") for p in payloads] == ["B1"]
+
+
+# ------------------------------------------------------------
+# 에이전트 단계 끝의 체크포인트 판단 (handle_workitem)
+# ------------------------------------------------------------
+class _CheckpointModel:
+    """판단 모델 대역. 체크포인트 판단은 ainvoke 한 번으로 묻는다."""
+
+    def __init__(self, results):
+        self.results = results
+        self.calls = 0
+
+    async def ainvoke(self, _messages):
+        self.calls += 1
+
+        class R:
+            content = json.dumps({"results": self.results}, ensure_ascii=False)
+
+        return R()
+
+
+def _checkpoint_harness(wiproc, monkeypatch, workitem, checkpoints, model, kinds=None):
+    activity = _Activity("Quote", name="견적 작성", role="영업")
+    activity.duration = None
+    activity.tool = "formHandler:quote_form"
+    activity.inputData = []
+    activity.checkpoints = checkpoints
+    proc_def = _ProcDef(activities=[activity])
+    proc_def.find_next_activities = lambda *_a, **_k: []
+    proc_def.find_near_next_activities = lambda *_a, **_k: []
+    proc_def.find_target_containers = lambda *_a, **_k: []
+    proc_def.find_block = lambda *_a, **_k: None
+    proc_inst = types.SimpleNamespace(proc_inst_id="inst-1", proc_inst_name="견적 · ACME", proc_def_version=None,
+                                      role_bindings=[{"name": "영업", "endpoint": ["agent-1", "kim"]}])
+    kinds = kinds or {"agent-1": "agent", "kim": "user"}
+    seen = {"upserts": [], "chats": [], "completed_input": None, "mapped": False}
+
+    monkeypatch.setattr(wiproc, "model", model)
+    monkeypatch.setattr(wiproc, "get_workitem_position", lambda *_a, **_k: (False, False))
+    monkeypatch.setattr(wiproc, "fetch_process_instance", lambda *_a, **_k: proc_inst)
+    monkeypatch.setattr(wiproc, "fetch_process_definition_by_version",
+                        lambda *_a, **_k: {"processDefinitionName": "견적", "gateways": [], "events": [], "instanceNamePattern": ""})
+    monkeypatch.setattr(wiproc, "load_process_definition", lambda *_a, **_k: proc_def)
+    monkeypatch.setattr(wiproc, "fetch_assignee_info",
+                        lambda uid: {"name": f"name-{uid}", "email": uid, "type": kinds.get(uid, "unknown"), "info": {}})
+    monkeypatch.setattr(wiproc, "fetch_ui_definition_by_activity_id", lambda *_a, **_k: types.SimpleNamespace(id="quote_form"))
+    monkeypatch.setattr(wiproc, "fetch_ui_definitions_by_def_id", lambda *_a, **_k: [])
+    monkeypatch.setattr(wiproc, "get_input_data", lambda *_a, **_k: {})
+    monkeypatch.setattr(wiproc, "get_all_input_data", lambda *_a, **_k: {})
+    monkeypatch.setattr(wiproc, "upsert_workitem", lambda data, _tenant=None: seen["upserts"].append(dict(data)))
+    monkeypatch.setattr(wiproc, "upsert_chat_message", lambda room, msg, _tenant=None: seen["chats"].append((room, msg)))
+
+    def mappers(*_a, **_k):
+        seen["mapped"] = True
+        return {"trace": [], "errors": [], "form_values": {}, "mapped": {}, "variables_data": {}, "role_bindings": []}
+
+    monkeypatch.setattr(wiproc, "_apply_activity_mappers", mappers)
+
+    async def no_conditions(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(wiproc, "_evaluate_sequence_conditions", no_conditions)
+
+    def determination(completed_json, chain_input):
+        seen["completed_input"] = chain_input
+        return completed_json
+
+    monkeypatch.setattr(wiproc, "run_completed_determination", determination)
+
+    async def no_llm_completion(*_a, **_k):
+        return {"completedActivities": []}, ""
+
+    monkeypatch.setattr(wiproc, "run_prompt_and_parse", no_llm_completion)
+    return seen
+
+
+def _agent_workitem(**over):
+    row = {
+        "id": "wi-quote", "activity_id": "Quote", "activity_name": "견적 작성", "proc_def_id": "quote",
+        "proc_inst_id": "inst-1", "tenant_id": "localhost", "user_id": "agent-1", "username": "견적 에이전트",
+        "assignees": [{"name": "영업", "endpoint": ["agent-1", "kim"]}], "retry": 0,
+        "agent_mode": "COMPLETE", "draft_status": "COMPLETED", "status": "SUBMITTED",
+        "output": {"quote_form": {"customer": "ACME", "amount": ""}, "agent_summary": "견적서를 만들었다"},
+    }
+    row.update(over)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_agent_result_short_of_checkpoints_becomes_a_draft_for_the_lane_person(wiproc, monkeypatch):
+    model = _CheckpointModel([{"i": 0, "ok": True, "note": "고객 ACME"}, {"i": 1, "ok": False, "note": "금액이 비어 있다"}])
+    seen = _checkpoint_harness(wiproc, monkeypatch, _agent_workitem(), ["고객 이름이 있다", "견적 금액이 있다"], model)
+
+    await wiproc.handle_workitem(_agent_workitem())
+
+    assert model.calls == 1
+    assert seen["mapped"] is False and seen["completed_input"] is None  # 다음 단계로 넘기지 않았다
+    (row,) = seen["upserts"]
+    assert row["status"] == "IN_PROGRESS"
+    assert row["agent_mode"] == "DRAFT"
+    assert row["draft_status"] == "COMPLETED"
+    assert row["output"] is None
+    assert row["user_id"] == "agent-1,kim"  # 레인(영업)의 사람에게
+    assert row["username"] == "name-agent-1,name-kim"
+    assert row["draft"]["quote_form"] == {"customer": "ACME", "amount": ""}
+    assert row["draft"]["agent_summary"] == "견적서를 만들었다"
+    assert row["draft"]["checkpointCheck"] == {
+        "met": ["고객 이름이 있다"],
+        "unmet": ["견적 금액이 있다"],
+        "notes": {"고객 이름이 있다": "고객 ACME", "견적 금액이 있다": "금액이 비어 있다"},
+    }
+    assert "견적 금액이 있다" in row["log"]
+    (room, msg) = seen["chats"][0]
+    assert room == "inst-1" and "초안으로 넘겼어요" in json.loads(msg)["content"]
+
+
+@pytest.mark.asyncio
+async def test_agent_result_unjudged_goes_to_the_person_too(wiproc, monkeypatch):
+    class _Broken:
+        calls = 0
+
+        async def ainvoke(self, _messages):
+            _Broken.calls += 1
+            raise RuntimeError("LLM proxy timeout")
+
+    seen = _checkpoint_harness(wiproc, monkeypatch, _agent_workitem(), ["견적 금액이 있다"], _Broken())
+
+    await wiproc.handle_workitem(_agent_workitem())
+
+    (row,) = seen["upserts"]
+    assert row["agent_mode"] == "DRAFT"
+    assert row["draft"]["checkpointCheck"]["unmet"] == ["견적 금액이 있다"]
+    assert row["draft"]["checkpointCheck"]["notes"]["견적 금액이 있다"] == "판단하지 못했어요"
+
+
+@pytest.mark.asyncio
+async def test_agent_result_meeting_every_checkpoint_completes_as_before(wiproc, monkeypatch):
+    model = _CheckpointModel([{"i": 0, "ok": True, "note": "고객 ACME"}])
+    seen = _checkpoint_harness(wiproc, monkeypatch, _agent_workitem(), ["고객 이름이 있다"], model)
+
+    await wiproc.handle_workitem(_agent_workitem())
+
+    assert model.calls == 1
+    assert seen["upserts"] == []
+    assert seen["mapped"] is True and seen["completed_input"] is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"agent_mode": None, "draft_status": None, "user_id": "kim"},  # 사람의 단계 — 화면이 모두 체크하게 한다
+        {"agent_mode": "DRAFT", "user_id": "agent-1,kim"},  # 사람이 초안을 보고 낸 것
+        {"agent_mode": "COMPLETE", "draft_status": "CANCELLED", "user_id": "agent-1,kim"},  # 사람이 대신 낸 것
+    ],
+)
+async def test_person_submissions_are_not_judged_by_the_model(wiproc, monkeypatch, over):
+    model = _CheckpointModel([])
+    item = _agent_workitem(**over)
+    seen = _checkpoint_harness(wiproc, monkeypatch, item, ["견적 금액이 있다"], model)
+
+    await wiproc.handle_workitem(item)
+
+    assert model.calls == 0
+    assert seen["upserts"] == []
+    assert seen["completed_input"] is not None
+
+
+@pytest.mark.asyncio
+async def test_agent_activity_without_checkpoints_is_not_judged(wiproc, monkeypatch):
+    model = _CheckpointModel([])
+    seen = _checkpoint_harness(wiproc, monkeypatch, _agent_workitem(), [], model)
+
+    await wiproc.handle_workitem(_agent_workitem())
+
+    assert model.calls == 0
+    assert seen["completed_input"] is not None
+
+
+def test_instance_starter_is_the_person_of_the_earliest_item(wiproc, monkeypatch):
+    rows = [
+        types.SimpleNamespace(user_id="agent-1", start_date=datetime(2026, 11, 1, 9)),
+        types.SimpleNamespace(user_id="lee", start_date=datetime(2026, 11, 2, 9)),
+        types.SimpleNamespace(user_id="agent-1,kim", start_date=datetime(2026, 11, 1, 10)),
+        types.SimpleNamespace(user_id="park", start_date=None),
+    ]
+    kinds = {"agent-1": "agent", "kim": "user", "lee": "user", "park": "user"}
+    monkeypatch.setattr(wiproc, "fetch_todolist_by_proc_inst_id", lambda *_a, **_k: rows)
+    monkeypatch.setattr(wiproc, "fetch_assignee_info", lambda uid: {"type": kinds.get(uid, "unknown")})
+    assert wiproc._instance_starter("inst-1", "localhost") == "kim"
+    assert wiproc._instance_starter(None, "localhost") is None
+
+
+def test_completion_prompt_no_longer_marks_pending_by_checkpoints(wiproc):
+    text = wiproc.prompt_completed.template
+    assert "checkpoints 때문에 \"PENDING\" 을 내지 않는다" in text
+    assert "checkpoints 만족하는지를 기준으로" not in text
