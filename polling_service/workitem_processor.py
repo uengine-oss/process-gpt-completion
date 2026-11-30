@@ -6,6 +6,10 @@ from pydantic import BaseModel
 from typing import Dict, List, Optional, Any, Tuple
 import json
 from semantic_naming import generate_semantic_name
+from checkpoint_check import (
+    checkpoint_items, draft_payload, handed_note, is_agent_result, judge_checkpoints,
+    parse_output, review_person,
+)
 import re
 import uuid
 import requests
@@ -525,8 +529,8 @@ Runtime Context:
 
 Instructions:
 1) 기본 완료 조건
-- submitted_output 이 activities 의 checkpoints 만족하는지를 기준으로 결과를 "DONE" 과 "PENDING" 중에서 출력한다.
-- checkpoints 가 없으면 출력 결과를 "DONE" 으로 출력한다.
+- activities 의 checkpoints 는 여기서 판단하지 않는다. 사람의 단계는 화면에서 모두 체크해야 제출되고, 에이전트의 결과는 이 단계 전에 항목마다 판단해 못 채운 것이 있으면 사람의 초안으로 넘겼다. checkpoints 때문에 "PENDING" 을 내지 않는다.
+- 결과는 "DONE" 으로 출력한다. 진행할 수 없는 다른 사유(cannotProceedErrors)가 있을 때만 "PENDING".
 - 현재 activity_id를 type="activity" 으로 completedActivities에 추가한다.
 
 2) Instance Name
@@ -3786,10 +3790,8 @@ async def check_role_binding(next_activity_payloads: list[dict], chain_input_nex
         return next_activity_payloads
 
 def run_completed_determination(completed_json, chain_input_completed):
-    CHECKPOINTS_REQUIRED = False
     CONDITIONLESS_PROCEEDS = True
     HONOR_SYSTEM_ERROR = True
-    CHECKPOINTS_MODE = "ALL"
 
     if not isinstance(completed_json, dict):
         completed_json = {}
@@ -4000,18 +4002,12 @@ def run_completed_determination(completed_json, chain_input_completed):
     activity_name, checkpoints_raw, _ = get_activity_meta(activities, activity_id)
     checkpoints = checkpoints_raw if isinstance(checkpoints_raw, list) else safe_list(checkpoints_raw)
 
+    # 체크포인트는 여기서 규칙으로 읽지 않는다(주석으로 막혀 있던 필드 비교 규칙은 걷어 냈다). 사람의 단계는
+    # 화면이 「모두 체크해야 제출」로 막고, 에이전트의 결과는 handle_workitem 이 이 판정 전에 모델로
+    # 항목마다 판단해 못 채운 것이 있으면 사람의 초안으로 넘긴다(_check_agent_checkpoints).
+    # 그래서 여기까지 온 결과는 체크포인트를 통과한 것이다.
     checkpoint_errors = []
     checkpoints_ok = True
-    # if not checkpoints:
-    #     checkpoints_ok = not CHECKPOINTS_REQUIRED
-    # else:
-    #     results = []
-    #     for pred in checkpoints:
-    #         ok, err = eval_predicate(pred, output)
-    #         results.append(ok)
-    #         if not ok and err:
-    #             checkpoint_errors.append({"type": err[0], "reason": err[1]})
-    #     checkpoints_ok = all(results) if CHECKPOINTS_MODE == "ALL" else any(results)
 
     gateway_map = {}
     for g in gateways:
@@ -4673,6 +4669,91 @@ def _handle_deploy_approval(
         return False
 
 
+async def _check_agent_checkpoints(workitem: dict, activity: Any, raw_output: Any, tenant_id: str) -> Optional[dict]:
+    """에이전트가 낸 결과를 활동의 체크포인트로 항목마다 판단한다 → checkpointCheck | None.
+
+    사람이 낸 것, 체크포인트가 없는 활동은 판단하지 않는다(None).
+    """
+    if not is_agent_result(workitem):
+        return None
+    items = checkpoint_items(getattr(activity, "checkpoints", None) if activity is not None else None)
+    if not items:
+        return None
+    return await judge_checkpoints(
+        model,
+        items,
+        raw_output,
+        activity_name=getattr(activity, "name", None) or workitem.get("activity_name") or "",
+        tenant_id=tenant_id,
+        parser=parser,
+        memento_url=MEMENTO_SERVICE_URL,
+    )
+
+
+def _instance_starter(proc_inst_id: Optional[str], tenant_id: str) -> Optional[str]:
+    """인스턴스를 시작한 사람 — 그 인스턴스에서 가장 먼저 시작한 할 일의 사람."""
+    if not proc_inst_id:
+        return None
+    try:
+        rows = fetch_todolist_by_proc_inst_id(proc_inst_id, tenant_id) or []
+    except Exception as e:
+        print(f"[WARNING] checkpoint check: starter lookup failed for {proc_inst_id}: {e}")
+        return None
+    rows = sorted(rows, key=lambda w: (w.start_date is None, w.start_date or datetime.max))
+    for row in rows:
+        for uid in [x.strip() for x in str(row.user_id or "").split(",") if x.strip()]:
+            if uid != "external_customer" and fetch_assignee_info(uid).get("type") == "user":
+                return uid
+    return None
+
+
+def _hand_to_person_as_draft(workitem: dict, activity: Any, raw_output: Any, check: dict,
+                             process_instance: Any, tenant_id: str) -> Optional[str]:
+    """체크포인트를 다 채우지 못한 에이전트의 결과를 그 활동의 사람에게 초안으로 넘긴다.
+
+    기존 초안 방식을 그대로 쓴다 — 사람과 에이전트가 함께 맡은 할 일(agent_mode DRAFT)이
+    에이전트의 결과를 draft 에 두고 draft_status COMPLETED 로 사람을 기다리는 그 모양.
+    status 를 IN_PROGRESS 로 되돌려 끝내지 않고, 사람을 user_id 에 더해 그 사람의 할 일 목록에
+    보이게 한다. 에이전트는 다시 집지 않는다(draft 가 있고 draft_status 가 COMPLETED).
+    → 넘긴 사람 id(찾지 못하면 None — 할 일은 그래도 초안으로 남고, 시작자 · 관리자가 담당자를 바꿀 수 있다)
+    """
+    role = getattr(activity, "role", None) if activity is not None else None
+    person, source = review_person(
+        workitem,
+        role=role,
+        instance_role_bindings=getattr(process_instance, "role_bindings", None) if process_instance else None,
+        kind_of=lambda uid: fetch_assignee_info(uid).get("type"),
+        starter=lambda: _instance_starter(workitem.get("proc_inst_id"), tenant_id),
+    )
+    ids = [x.strip() for x in str(workitem.get("user_id") or "").split(",") if x.strip()]
+    if person and person not in ids:
+        ids.append(person)
+    names = [fetch_assignee_info(uid).get("name") or "" for uid in ids]
+    note = handed_note(check)
+    upsert_workitem({
+        "id": workitem["id"],
+        "status": "IN_PROGRESS",
+        "agent_mode": "DRAFT",
+        "user_id": ",".join(ids) or workitem.get("user_id"),
+        "username": ",".join(n for n in names if n) or workitem.get("username"),
+        "draft": draft_payload(raw_output, check),
+        "draft_status": "COMPLETED",
+        "output": None,
+        "log": note,
+    }, tenant_id)
+    if workitem.get("proc_inst_id"):
+        try:
+            upsert_chat_message(
+                workitem["proc_inst_id"],
+                json.dumps({"role": "system", "content": f"{workitem.get('activity_name') or ''}: {note}"}, ensure_ascii=False),
+                tenant_id,
+            )
+        except Exception as e:
+            print(f"[WARNING] checkpoint check: chat note failed for {workitem.get('id')}: {e}")
+    print(f"[INFO] checkpoint check: {workitem.get('id')} → draft for {person or '(no person)'} ({source}); unmet={check.get('unmet')}")
+    return person
+
+
 async def handle_workitem(workitem):
     is_first, is_last = get_workitem_position(workitem)
 
@@ -4749,12 +4830,23 @@ async def handle_workitem(workitem):
             output = {}
     else:
         output = workitem.get('output') or {}
+    # 체크포인트 판단은 폼으로 감싼 값만이 아니라 에이전트가 낸 결과 전체(요약 · 파일 포함)를 본다
+    raw_output = parse_output(output)
 
     form_id = ui_definition.id if ui_definition else None
     if form_id and isinstance(output, dict) and output.get(form_id):
         output = output.get(form_id)
 
     try:
+        current_activity_obj = process_definition.find_activity_by_id(activity_id) if process_definition else None
+
+        # 에이전트 단계의 끝: 결과를 체크포인트로 항목마다 판단한다. 못 채운 항목이 있으면(판단하지
+        # 못한 항목도 못 채운 것) 끝내지 않고 그 활동의 사람에게 초안으로 넘긴다.
+        checkpoint_check = await _check_agent_checkpoints(workitem, current_activity_obj, raw_output, tenant_id)
+        if checkpoint_check and checkpoint_check.get("unmet"):
+            _hand_to_person_as_draft(workitem, current_activity_obj, raw_output, checkpoint_check, process_instance, tenant_id)
+            return
+
         next_activities = []
         next_near_activities = []
         gateway_condition_data = None
@@ -4781,7 +4873,6 @@ async def handle_workitem(workitem):
         except Exception as e:
             print(f"[ERROR] Failed to get selected info for {workitem.get('id')}: {str(e)}")
 
-        current_activity_obj = process_definition.find_activity_by_id(activity_id) if process_definition else None
         mapper_result = _apply_activity_mappers(
             process_instance,
             current_activity_obj,
