@@ -9,6 +9,23 @@
 
 ## 피드백
 
+- 2026-12-25 14:46 spec-check(verify.md)에서 고칠 것 3 이 나왔다. 처리한 것:
+  - A1-1: 「모델이 없을 때」 시나리오의 결과를 받은 프로세스 이름 「Quote request · …」에 맞췄다.
+  - B4-1: 변수 매핑 뒤 `variables_data` 가 사전 꼴이어도 `name_language_of` 가 읽는다. 시험 2건을 더했다.
+  - B4-2: `/initiate` 도 `name_language` 를 받아 남긴다. 시험 1건을 더했다.
+  - 함께 고친 ⚠️:
+    - 하위 건이 부모의 이름 언어를 물려받는다(A2-2).
+    - 「단계가 제출될 때마다(사람 · 에이전트)」로 고쳐 쓰고, 자리 표시 · 하위 건 까닭 이름 · 되채우기만 다루는 이름을 예외로 적었다(A1-2 · A1-3 · A2-3).
+    - 형식이 있으면 빈 입력도 짓는다(A1-4).
+    - 프롬프트에 연락처 · 민감한 개인 정보를 빼라는 지시를 넣었다(A3-1).
+    - 제한 시간은 단계 판정과 같은 모델 · 같은 제한이라는 까닭을 적었다(A3-2).
+    - README 에 API 칸을 적었다(A3-3).
+    - 알림의 `_<uuid>` 떼기를 적었다(B2-1).
+    - 병렬 덮어쓰기는 스스로 회복된다고 위험에 적었다(B2-2).
+    - `/generate-name` 이 `context` 를 받는다(B4-3).
+    - D1 문구를 고쳤다(B4-4).
+    - 채팅 대체의 낱말 목록은 다음에 할 일로 남겼다(B3-2).
+
 ## 결정 · 번호
 
 - 갈래 A 로 진행했다. 곧바로 구현하고, 스펙 · 설계는 구현 뒤에 역으로 썼다. PO 요청이므로 proposal 승인은 없다.
@@ -41,24 +58,35 @@
   - `_persist_process_data` 는 지금 이름이 기계적일 때만 바꾼다.
 - **시작 · 이름 요청**: `process_engine.py`
   - `/complete` 가 `name_language` 를 받아 건 변수 `__name_language` 로 남긴다.
-  - `/generate-name` 이 `kind: instance` 의 `language` · `pattern` 을 받고, `generated` 를 함께 돌려준다.
+  - `/initiate` 도 같은 `name_language` 를 받는다.
+  - `/generate-name` 이 `kind: instance` 의 `language` · `pattern` · `context` 를 받고, `generated` 를 함께 돌려준다.
+  - 하위 건은 부모의 이름 언어를 물려받는다(`inherit_name_language`).
+- `README.md` 「건 이름」 절에 API 를 적었다.
+- tasks.md 는 없다. 갈래 A(구현 뒤 역으로)라 할 일 목록 대신 이 기록의 「한 일」에 적었다.
 
 ## 시험
 
-- `tests/test_instance_naming.py` 22건(새로 씀).
+- `tests/test_instance_naming.py` 27건(새로 씀).
   - 언제 짓는가: 빔 · 정의 이름 · 정의 id · 인스턴스 id · uuid · 옛 「<정의>_<uuid>」 · 정의 이름이 바뀐 뒤의 같은 꼴 · 하위 건 「:0」.
   - 뜻 있는 이름은 그대로 둔다. 다른 건의 uuid 는 상관없다. id 를 넣는 형식은 작성자의 선택이다.
   - 프롬프트: 한국어 · 영어 · 형식과 값. id · key 가 없다.
   - 실패하면 None 이고, 빈 입력이면 모델을 부르지 않는다. 옛 호출자의 대체는 그대로다.
   - resolve: 그대로 둠 · 다시 지음 · 자리 표시 · 언어와 형식을 넘김.
-  - 이름 언어: 건 변수에 남긴다.
+  - 이름 언어: 건 변수에 남긴다 · 사전 꼴도 읽는다 · 하위 건이 물려받는다 · `/initiate` 도 받는다.
+  - 프롬프트에 연락처 · 민감한 정보를 빼라는 지시가 있다.
+  - `/generate-name` 이 형식이 부를 값(`context`)을 받는다.
   - `/generate-name` 의 `generated`: true · false.
-- `polling_service/tests/test_workitem_processor_unit.py` 이름 시험 10건(더함).
-  - 정의 이름 → 첫 제출로 이름 · 옛 uuid 이름 다시 짓기 · 뜻 있는 이름은 모델 없이 그대로 · 이름 언어 en · 이름 형식이 프롬프트로 · AI 가 없으면 자리 표시.
+- `polling_service/tests/test_workitem_processor_unit.py` 이름 시험 11건(더함).
+  - 정의 이름 → 첫 제출로 이름 · 옛 uuid 이름 다시 짓기 · 뜻 있는 이름은 모델 없이 그대로 · 이름 언어 en · 변수 매핑 뒤에도 en · 이름 형식이 프롬프트로 · AI 가 없으면 자리 표시.
   - 단계 판정 프롬프트에 이름 규칙이 없다.
   - persist: 옛 이름 바꿈 · 뜻 있는 이름 안 덮음 · NEW 이름.
-- 모두 돌린 결과: `tests` 331 passed, `polling_service/tests` 359 passed. 모델은 대역이다.
+- 모두 돌린 결과: `tests` 336 passed, `polling_service/tests` 360 passed. 모델은 대역이다.
 
 ## 영상
 
 ## 검증
+
+## 영상 요청
+
+- 영상 · 2026-12-25 14:48 · 만드는 중 · 에이전트가 녹화
+- 검증 · 2026-12-25 14:46 · 단계 A+B · 고칠 것 3 · 물을 것 0 → 곧바로 구현하는 change — 계획 검토 없이: 고칠 것은 구현자가 고치고, 물을 것은 오케스트레이터가 사용자에게 (verify.md)

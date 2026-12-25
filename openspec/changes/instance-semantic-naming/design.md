@@ -76,10 +76,10 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - `workitem_processor.handle_workitem` 은 사람 단계 제출마다 이 함수를 부른다.
   - 예전에도 같은 자리에서 `fetch_process_instance` 로 지금 이름을 읽었으므로 읽기가 늘지 않는다.
   - 모델은 이름이 기계적인 동안에만 불린다.
-- `_persist_process_data` 는 다음 셋이 모두 맞을 때만 이름을 바꾼다.
+- `_persist_process_data` 는 다음 둘이 모두 맞을 때만 이름을 바꾼다. 그래서 뜻 있는 이름은 덮어쓰지 않는다.
   - 새 이름이 지금 이름과 다르다.
   - 상태가 NEW 이거나 지금 이름이 기계적이다(`needs_instance_name`).
-  - 그래서 뜻 있는 이름은 덮어쓰지 않는다.
+- 이름 짓기는 단계를 판정하는 모델과 같은 모델(`get_model` · `create_llm` 공통 제한 시간)을 쓴다. 모델이 멈추면 단계 판정도 같이 멈춘다. 그래서 이름 짓기에만 짧은 제한 시간을 따로 두지 않았다. 모델이 없을 때 이름 짓기는 예외를 받아 곧 None 을 돌려준다.
 - 단계 판정 프롬프트에서 지운 것: 「- instance_name_pattern」 입력, 규칙 「2) Instance Name … fallback to processDefinitionId.key」, 체인 입력 `instance_name_pattern`. 다중 인스턴스 계획기(`chain_input_next`)의 `instance_name_pattern` 은 하위 건 까닭을 짓는 데 쓰이므로 그대로 둔다.
 
 **선택하지 않은 안:**
@@ -113,12 +113,15 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 
 ### D4 이름 언어는 건과 함께 남긴다
 
-- `submit_workitem` 이 시작 요청의 `name_language` 를 `create_process_instance` 에 넘긴다.
+- 시작 요청 둘 다 `name_language` 를 `create_process_instance` 에 넘긴다. 하나는 시작과 첫 제출을 함께 하는 `submit_workitem`(`/complete`), 다른 하나는 시작만 하는 `initiate_workitem`(`/initiate`)이다.
 - `create_process_instance` 는 그 값을 건 변수(`variables_data`)에 `{"key":"__name_language","name":"이름 언어","value":"en"}` 으로 남긴다. 시작 이벤트를 남기는 `__start_event_id` 와 같은 자리다.
 - polling 은 `name_language_of(variables_data)` 로 읽는다. 값이 `en` 이거나 `en-` 으로 시작하면 영어, 그 밖은 한국어다.
+  - 변수 매핑이 한 번 저장되면 `variables_data` 가 `[{key, value}]` 목록에서 `{key: value}` 사전으로 바뀐다(`mapper_runtime.merge_variables_data`). 그래서 두 꼴을 모두 읽는다.
+- 하위 건(callActivity · 다중 인스턴스)을 만들 때는 `inherit_name_language` 로 부모 건의 이름 언어를 물려준다. 부모에 남긴 값이 있을 때만이다.
 - 프롬프트 두 판:
   - 한국어 판은 「한국어로 씁니다」, 영어 판은 「Write it in English」. 최대 길이는 ko 50 · en 70.
   - 두 판 모두 「<프로세스 이름> · <입력 요약>」 꼴로 쓰고, 같은 프로세스의 다른 건과 구분되게 지으라고 한다.
+  - 이름은 여러 사람이 보는 목록 · 알림에 나온다. 그래서 두 판 모두 연락처(전화 · 이메일 · 주소)와 민감한 개인 정보(건강 · 급여 · 주민등록번호 · 계좌번호)를 넣지 말라고 한다.
 
 **선택하지 않은 안:**
 - Lite 가 `/generate-name` 으로 영어 이름을 지어 polling 뒤에 덮어쓰기 — polling 과 앞뒤가 다투고, 덮어써도 되는지 판단하는 규칙이 Lite 에 다시 생긴다. 예전 Lite 의 한글 정규식이 그런 규칙이었다.
@@ -131,6 +134,9 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - 형식이 부를 수 있는 값도 함께 준다: `instance.instanceId` · `definition.id` · `definition.name` · 역할.
 - 형식이 없으면 이 값들을 주지 않는다. key · uuid 대체가 다시 생기지 않게 하려는 것이다.
 - 형식이 id 를 넣게 한 정의는 그 이름을 기계적인 값으로 보지 않는다(D2). 형식 칸의 「null」 · 빈 값은 형식이 없는 것이다.
+- 형식이 있으면 입력이 비어도 이름 짓기 단계를 부른다. 형식과 값만으로 지을 수 있기 때문이다.
+- `/generate-name` 은 `context`(형식이 부를 값)를 함께 받는다.
+- 알려 둘 것: 휴대폰 알림의 건 이름 정리(`fcm_service/recipients.py readable_instance_name`)는 끝의 `_<uuid>` 를 뗀다. 그래서 「uEngine_<uuid>」 같은 형식 이름은 알림에서 「uEngine」로 보인다. 이 change 는 그 정리를 바꾸지 않는다. 지금 형식을 쓰는 정의가 없기 때문이다.
 
 **선택하지 않은 안:** 형식 문법(`<%=…%>`)을 코드로 해석해 채우기. 예전에도 형식은 모델 프롬프트로만 넘겼고, 이 저장소에 그 문법을 채우는 코드는 없다. 지금 형식을 쓰는 정의가 로컬에 0건이라 새 해석기를 둘 근거가 약하다.
 
@@ -287,10 +293,13 @@ update bpm_proc_inst i set proc_inst_name = b.old_name
 - [대체 이름 대신 정의 이름이 남음] 모델을 오래 못 쓰면 건 이름이 정의 이름 그대로 남는다. → 화면(Lite)은 그동안 「<프로세스> · <시작 시각>」으로 구분해 보이고, 다음 제출 때 다시 짓는다.
 - [이름이 늦게 생김] 이름은 첫 사람 단계 제출 뒤에 생긴다. → 그 전에는 Lite 가 시작 시각으로 구분해 보인다.
 - [병렬 단계의 이름 두 번 짓기] 위 「여러 대일 때」에 적은 대로, 나중 이름이 남는다. 둘 다 뜻 있는 이름이다.
+- [병렬 단계의 덮어쓰기] 작업자 B 가 옛 행(자리 표시 이름)을 읽고, 그 사이 작업자 A 가 새 이름을 저장한 경우다. B 의 이름 짓기가 실패하면 `upsert_process_instance` 가 행을 통째로 쓰면서 자리 표시 이름이 A 의 이름을 덮는다. 이렇게 돌아간 이름은 기계적인 값이다. → 다음 제출에서 다시 지어지므로 스스로 회복된다. 이름 칸만 조건부로 저장하는 일은 행 전체를 쓰는 저장 함수를 바꾸는 일이라 이 change 에서 하지 않았다.
+- [채팅 이름 대체의 낱말 목록] 채팅 이름(`kind: chat`)의 대체 이름은 「만들어 줘」 같은 어미를 낱말 목록으로 자른다. 이것은 이 change 범위 밖(Non-Goals)이며, 다음에 할 일로 남긴다.
 - [Lite 가 먼저 배포되면] 예전 completion 은 `name_language` 를 모르고 버린다. 그래서 영문판 건 이름이 한국어로 지어진다. 지도 건은 `generated` 가 없으므로 자리 표시 이름이 남는다. → completion 을 먼저 배포한다.
 
 ## 결과
 
 - 새로 지어지는 이름은 「<프로세스> · <입력 요약>」이며 그 건의 언어로 지어진다. 옛 uuid 이름은 다음 사람 단계 제출에서 고쳐지고, 대체 이름은 더 저장되지 않는다.
-- 시험: `tests/test_instance_naming.py` 22건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 10건. 전체 `tests` 331 · `polling_service/tests` 359 통과.
+- 시험: `tests/test_instance_naming.py` 27건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 11건. 전체 `tests` 336 · `polling_service/tests` 360 통과.
+- `README.md` 「건 이름」 절에 `name_language` · `/generate-name` 의 칸을 적었다.
 - 지켜볼 것: 운영에서 「이름 == 정의 이름」인 진행 중 건의 수. 모델 실패가 이어지면 이 수가 늘어난다.

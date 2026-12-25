@@ -88,6 +88,8 @@ async def handle_generate_name(request: Request):
             process_name=process_name,
             language=payload.get("language") or "ko",
             pattern=payload.get("pattern") or "",
+            # 이름 형식이 부를 값(instance.instanceId · definition.id · roles …) — 형식이 있을 때만 프롬프트에 들어간다
+            context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
         )
         return {"name": generated or fallback_semantic_name(kind, source, process_name), "generated": bool(generated)}
     name = await generate_semantic_name(get_model(), kind=kind, source=source, process_name=process_name)
@@ -551,7 +553,7 @@ async def initiate_workitem(input: dict):
             raise HTTPException(status_code=400, detail="No default user email found")
         
     process_instance_id = f"{process_definition_id.lower()}.{str(uuid.uuid4())}"
-    await create_process_instance(process_definition, process_instance_id, True, [{"name": activity.role, "endpoint": user_email}], process_definition_id=process_definition_id)
+    await create_process_instance(process_definition, process_instance_id, True, [{"name": activity.role, "endpoint": user_email}], process_definition_id=process_definition_id, name_language=input.get('name_language'))
 
     now = datetime.now(pytz.timezone('Asia/Seoul'))
     start_date = now.isoformat()

@@ -15,6 +15,7 @@ import process_engine
 from semantic_naming import (
     NAME_LANGUAGE_KEY,
     generate_instance_name,
+    inherit_name_language,
     generate_semantic_name,
     mechanical_instance_names,
     name_language_of,
@@ -205,6 +206,57 @@ def test_name_language_is_kept_with_the_instance():
     assert name_language_of(None) == "ko"
 
 
+def test_name_language_is_read_after_the_variables_were_mapped_into_a_dict():
+    # 변수 매핑이 한 번 저장되면 variables_data 는 {key: value} 사전이 된다(mapper_runtime.merge_variables_data)
+    assert name_language_of({"__start_event_id": "s", NAME_LANGUAGE_KEY: "en", "amount": 3}) == "en"
+    assert name_language_of({"amount": 3}) == "ko"
+    assert name_language_of([{"name": NAME_LANGUAGE_KEY, "value": "en"}]) == "en"
+
+
+def test_a_child_instance_inherits_the_parents_name_language():
+    parent = [{"key": "__start_event_id", "value": "s"}, {"key": NAME_LANGUAGE_KEY, "value": "en"}]
+    assert inherit_name_language([], parent) == [{"key": NAME_LANGUAGE_KEY, "name": "이름 언어", "value": "en"}]
+    assert inherit_name_language([{"key": "x", "value": 1}], {NAME_LANGUAGE_KEY: "en"})[-1]["value"] == "en"
+    # 부모에 남긴 언어가 없으면 아무것도 더하지 않는다 · 자식에 이미 있으면 그대로
+    assert inherit_name_language([{"key": "x", "value": 1}], [{"key": "y", "value": 2}]) == [{"key": "x", "value": 1}]
+    own = [{"key": NAME_LANGUAGE_KEY, "value": "ko"}]
+    assert inherit_name_language(own, parent) == own
+
+
+def test_the_prompt_keeps_contact_details_and_sensitive_facts_out_of_the_name():
+    model = RecordingModel()
+    asyncio.run(generate_instance_name(model, source={"company": "가나정밀"}, process_name=DEF_NAME))
+    asyncio.run(generate_instance_name(model, source={"company": "Gana"}, process_name="Sales", language="en"))
+    assert "연락처" in model.prompts[0] and "주민등록번호" in model.prompts[0]
+    assert "contact details" in model.prompts[1] and "salary" in model.prompts[1]
+
+
+def test_initiate_also_records_the_name_language(monkeypatch):
+    made = []
+
+    class Activity:
+        id, role, name, description, instruction, duration, tool = "a1", "requester", "신청", "", "", None, None
+
+    class Def:
+        def find_initial_activity(self):
+            return Activity()
+
+        def find_prev_activities(self, *_a):
+            return []
+
+    monkeypatch.setattr(process_engine, "fetch_process_definition_by_version", lambda *a, **k: {"roles": []})
+    monkeypatch.setattr(process_engine, "require_process_definition", lambda _id, j: j)
+    monkeypatch.setattr(process_engine, "load_process_definition", lambda _j: Def())
+    monkeypatch.setattr(process_engine, "upsert_workitem", lambda *a, **k: None)
+
+    async def fake_create(*a, **k):
+        made.append(k.get("name_language"))
+
+    monkeypatch.setattr(process_engine, "create_process_instance", fake_create)
+    asyncio.run(process_engine.initiate_workitem({"process_definition_id": "leave", "email": "yoon@example.com", "name_language": "en"}))
+    assert made == ["en"]
+
+
 def test_create_process_instance_records_the_name_language(monkeypatch):
     rows = []
     monkeypatch.setattr(process_engine, "insert_process_instance", lambda data, *a, **k: rows.append(data))
@@ -236,6 +288,15 @@ def test_generate_name_endpoint_says_whether_ai_named_it(monkeypatch):
         "kind": "instance", "source": {"subject": "Quote for 40 molds"}, "process_name": "Quote request", "language": "en"})
     assert res.json() == {"name": "Quote request · Gana Precision", "generated": True}
     assert "Write it in English" in model.prompts[0]
+
+
+def test_generate_name_endpoint_passes_the_values_a_name_pattern_asks_for(monkeypatch):
+    model = RecordingModel(f'{{"name":"QT-{UUID}"}}')
+    res = _client(monkeypatch, model).post("/generate-name", json={
+        "kind": "instance", "source": {"subject": "견적"}, "process_name": "견적 요청",
+        "pattern": "QT-<%=instance.instanceId%>", "context": {"instance.instanceId": UUID}})
+    assert res.json() == {"name": f"QT-{UUID}", "generated": True}
+    assert "QT-<%=instance.instanceId%>" in model.prompts[0] and UUID in model.prompts[0]
 
 
 def test_generate_name_endpoint_without_ai_returns_the_old_fallback_marked_not_generated(monkeypatch):

@@ -5,7 +5,7 @@ from llm_factory import create_llm
 from pydantic import BaseModel
 from typing import Dict, List, Optional, Any, Tuple
 import json
-from semantic_naming import name_language_of, needs_instance_name, resolve_instance_name
+from semantic_naming import inherit_name_language, name_language_of, needs_instance_name, resolve_instance_name
 from checkpoint_check import (
     checkpoint_items, draft_payload, handed_note, is_agent_result, judge_checkpoints,
     parse_output, review_person,
@@ -1581,9 +1581,12 @@ def _process_sub_processes(process_instance: ProcessInstance, process_result: Pr
                     "status": "NEW",
                     "role_bindings": role_bindings,
                     # variables_data는 List 형태로 저장해야 한다(ProcessInstance 모델이 list를 요구).
-                    # 매퍼 결과가 dict인 경우 {key,value} 리스트로 변환한다.
-                    "variables_data": _coerce_variables_data_to_list(
-                        call_mapper_result.get("variables_data") if is_call_activity and isinstance(call_mapper_result, dict) else None
+                    # 매퍼 결과가 dict인 경우 {key,value} 리스트로 변환한다. 부모 건의 이름 언어(__name_language)는 물려받는다.
+                    "variables_data": inherit_name_language(
+                        _coerce_variables_data_to_list(
+                            call_mapper_result.get("variables_data") if is_call_activity and isinstance(call_mapper_result, dict) else None
+                        ),
+                        getattr(process_instance, "variables_data", None),
                     ),
                     "start_date": datetime.now().isoformat(),
                     "tenant_id": process_instance.tenant_id,

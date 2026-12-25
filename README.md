@@ -85,6 +85,39 @@ http POST localhost:8000/complete \
   }'
 ```
 
+### 건 이름 (change `instance-semantic-naming`)
+
+건 이름은 이름 짓기 한 단계(`polling_service/semantic_naming.py`)가 짓는다.
+
+- 시작할 때 이름은 정의 이름이다. 이것은 자리 표시다.
+- 사람이 단계를 낼 때마다 지금 이름을 본다. 이름이 비었거나 기계적인 값이면 그 제출 값으로 「<프로세스> · <입력 요약>」을 짓는다. 기계적인 값은 정의 이름 · 정의 id · 인스턴스 id · uuid · 옛 「<정의>_<uuid>」 같은 것이다.
+- AI 가 이름을 못 지으면 자리 표시를 그대로 두고 다음 제출에서 다시 짓는다.
+
+`/complete` · `/initiate` 의 `input.name_language`
+
+- 값은 `ko`(기본) 또는 `en` 이다.
+- 이 이름 언어는 건 변수 `__name_language` 에 남는다. 그 건의 이름은 이 언어로 지어진다. 하위 건은 이 값을 물려받는다.
+
+```
+http POST localhost:8000/generate-name kind=instance process_name="견적 요청" language=ko \
+  source:='{"subject":"금형 40벌 견적"}'
+# → {"name": "견적 요청 · 금형 40벌", "generated": true}
+```
+
+`/generate-name` 이 받는 값
+
+- `kind`: `chat` · `instance`
+- `source`: 이름을 지을 입력
+- `process_name`
+- `language`: `ko` · `en`
+- `pattern`: 정의의 `instanceNamePattern`
+- `context`: 형식이 부를 값. 예 `{"instance.instanceId": "…"}`
+
+`/generate-name` 의 답
+
+- `generated` 는 모델이 지었는지를 알려 준다.
+- 모델이 못 지었으면 `name` 에 예전 대체 이름을 담고 `generated: false` 를 준다.
+
 ## Old API
 
 ```

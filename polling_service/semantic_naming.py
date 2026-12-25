@@ -79,12 +79,36 @@ def normalize_name_language(value: Any) -> str:
 
 
 def name_language_of(variables_data: Any) -> str:
-    """건의 variables_data 에 남긴 이름 언어. 없으면 'ko'."""
+    """건의 variables_data 에 남긴 이름 언어. 없으면 'ko'.
+
+    variables_data 는 처음에 [{key, name, value}] 목록이고, 변수 매핑이 한 번 저장되면 {key: value} 사전이 된다
+    (mapper_runtime.merge_variables_data) — 두 꼴을 모두 읽는다.
+    """
+    if isinstance(variables_data, dict):
+        value = variables_data.get(NAME_LANGUAGE_KEY)
+        return normalize_name_language(value) if value is not None else "ko"
     if isinstance(variables_data, list):
         for item in variables_data:
-            if isinstance(item, dict) and item.get("key") == NAME_LANGUAGE_KEY:
+            if isinstance(item, dict) and (item.get("key") or item.get("name")) == NAME_LANGUAGE_KEY:
                 return normalize_name_language(item.get("value"))
     return "ko"
+
+
+def _has_name_language(variables_data: Any) -> bool:
+    if isinstance(variables_data, dict):
+        return variables_data.get(NAME_LANGUAGE_KEY) is not None
+    if isinstance(variables_data, list):
+        return any(isinstance(i, dict) and (i.get("key") or i.get("name")) == NAME_LANGUAGE_KEY for i in variables_data)
+    return False
+
+
+def inherit_name_language(child_variables: list, parent_variables: Any) -> list:
+    """하위 건(callActivity · 다중 인스턴스)이 부모 건의 이름 언어를 물려받는다 — 부모에 남긴 값이 있고 자식에 없을 때만.
+    child_variables 는 [{key, value}] 목록 꼴(하위 건을 만들 때의 꼴)."""
+    child = list(child_variables or [])
+    if _has_name_language(parent_variables) and not _has_name_language(child):
+        child.append(name_language_variable(name_language_of(parent_variables)))
+    return child
 
 
 def name_language_variable(language: Any) -> Optional[dict]:
@@ -171,6 +195,7 @@ Combine the process name "{process_name}" with what this case is about, as "<pro
 - Write it in English. The summary is a noun phrase of 2 to 6 words; the whole name stays within about 60 characters (shorten a long process name if needed).
 - No greeting, explanation, quotes, numbering or final period.
 - Do not make up anything the input does not say. Never use an id, a uuid or a field key (unless the name pattern asks for it), nor a generic phrase such as "new request" or "user request".
+- The name is shown in shared work lists: leave out contact details (phone numbers, e-mail or street addresses) and sensitive personal facts (health, salary, national ID or account numbers).
 - Answer with exactly one JSON object: {{"name":"..."}}
 
 {values_block}First input:
@@ -188,6 +213,7 @@ Combine the process name "{process_name}" with what this case is about, as "<pro
 - 한국어로 씁니다. 한국어 기준 30자 안팎, 요약은 2~6개 단어의 구체적인 명사구로 작성합니다(프로세스명이 길면 줄여도 됩니다).
 - 인사말, 설명, 따옴표, 번호, 마침표를 넣지 않습니다.
 - 입력에 없는 사실을 만들지 않습니다. id · uuid · 필드 키(이름 형식이 달라고 한 것은 빼고)나 '새 요청', '사용자 요청', '목적 미상' 같은 일반 문구는 쓰지 않습니다.
+- 이름은 여러 사람이 보는 업무 목록에 보입니다. 연락처(전화번호 · 이메일 · 주소)와 민감한 개인 정보(건강 · 급여 · 주민등록번호 · 계좌번호)는 넣지 않습니다.
 - 예: 프로세스 "구매 요청", 입력 {{"item":"노트북","quantity":10}} → {{"name":"구매 요청 · 노트북 10대"}}
 - 반드시 {{"name":"이름"}} JSON 하나만 반환합니다.
 

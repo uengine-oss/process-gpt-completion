@@ -1557,6 +1557,19 @@ async def test_instance_name_in_the_language_kept_with_the_instance(wiproc, monk
 
 
 @pytest.mark.asyncio
+async def test_instance_name_language_survives_the_variables_being_mapped(wiproc, monkeypatch):
+    # 첫 이름 짓기가 실패하고 변수 매핑이 저장되면 variables_data 는 사전이 된다 — 다음 제출에서도 영어로 짓는다
+    model = _NamingModel("Quote · Gana Precision 40 molds")
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model,
+                           variables_data={"__name_language": "en", "amount": 40})
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == "Quote · Gana Precision 40 molds"
+    assert "Write it in English" in model.prompts[0]
+
+
+@pytest.mark.asyncio
 async def test_instance_name_pattern_goes_to_the_naming_step(wiproc, monkeypatch):
     model = _NamingModel(f"QT-{_NAME_UUID}")
     seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model)
