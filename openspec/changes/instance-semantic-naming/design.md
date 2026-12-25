@@ -143,7 +143,7 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - 형식이 id 를 넣게 한 정의는 그 이름을 기계적인 값으로 보지 않는다(D2). 형식 칸의 「null」 · 빈 값은 형식이 없는 것이다. 짓는 쪽과 저장하는 쪽이 같은 `name_pattern_of` 로 읽는다(검증 3회차 B4-1).
 - 형식이 있으면 입력이 비어도 이름 짓기 단계를 부른다. 형식과 값만으로 지을 수 있기 때문이다.
 - `/generate-name` 은 `context`(형식이 부를 값)를 함께 받는다.
-- 알려 둘 것: 휴대폰 알림의 건 이름 정리(`fcm_service/recipients.py readable_instance_name`)는 끝의 `_<uuid>` 를 뗀다. 그래서 「uEngine_<uuid>」 같은 형식 이름은 알림에서 「uEngine」로 보인다. 이 change 는 그 정리를 바꾸지 않는다. 지금 형식을 쓰는 정의가 없기 때문이다.
+- 알려 둘 것: 휴대폰 알림의 건 이름 정리(`fcm_service/recipients.py readable_instance_name`)는 끝의 `_<uuid>` 를 뗀다. 형식의 `instance.instanceId` 는 인스턴스 id 전체(`<정의 id>.<uuid>`)다. 그래서 형식 「QT-<%=instance.instanceId%>」로 지은 「QT-quote.<uuid>」는 알림에서 「QT-quote」로 보인다. 이 change 는 그 정리를 바꾸지 않는다. 지금 형식을 쓰는 정의가 없기 때문이다.
 
 **선택하지 않은 안:** 형식 문법(`<%=…%>`)을 코드로 해석해 채우기. 예전에도 형식은 모델 프롬프트로만 넘겼고, 이 저장소에 그 문법을 채우는 코드는 없다. 지금 형식을 쓰는 정의가 로컬에 0건이라 새 해석기를 둘 근거가 약하다.
 
@@ -314,6 +314,6 @@ update bpm_proc_inst i set proc_inst_name = b.old_name
 ## 결과
 
 - 새로 지어지는 이름은 「<프로세스> · <입력 요약>」이며 그 건의 언어로 지어진다. 옛 uuid 이름은 다음 단계 제출에서 고쳐지고, 대체 이름은 더 저장되지 않는다.
-- 시험: `tests/test_instance_naming.py` 29건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 11건. 전체 `tests` 338 · `polling_service/tests` 360 통과.
+- 시험: `tests/test_instance_naming.py` 31건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 13건. 전체 `tests` 340 · `polling_service/tests` 362 통과(4회차 수정 뒤).
 - `README.md` 「건 이름」 절에 `name_language` · `/generate-name` 의 칸을 적었다.
 - 지켜볼 것: 운영에서 「이름 == 정의 이름」인 진행 중 건의 수. 모델 실패가 이어지면 이 수가 늘어난다.
