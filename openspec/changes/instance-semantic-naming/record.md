@@ -9,7 +9,7 @@
 
 ## 피드백
 
-- 2026-12-25 16:15 spec-check 4회차에서 고칠 것 1 이 나와 처리했다.
+- 2026-12-25 16:11 spec-check 4회차에서 고칠 것 1 이 나와 처리했다.
   - B4-1: LLM 키가 없으면 `/generate-name` 이 모델을 만들다 500 을 냈다. 이제 모델을 만들지 못하면 이름 짓기의 실패로 보고 대체 이름과 `generated: false` 로 답한다(`process_engine._model_for_naming`). 키가 없을 때의 시험을 더했다(건 · 채팅 둘 다).
 - 2026-12-25 16:08 spec-check 3회차에서 고칠 것 1 이 나와 처리했다.
   - B4-1: 이름 형식을 읽는 곳을 `name_pattern_of` 하나로 모았다. 짓는 쪽(`resolve_instance_name`)과 저장하는 쪽(`_persist_process_data` → `needs_instance_name`)이 같은 함수를 쓴다. 그래서 형식 칸이 「null」이면 저장하는 쪽도 형식이 없는 것으로 읽는다. 형식이 「null」이고 이름이 「<옛 정의 이름>_<uuid>」인 진행 중 건에 새 이름이 저장되는지 시험했다. 형식이 id 를 넣게 한 건은 그대로 둔다.
