@@ -103,6 +103,7 @@
 
 ## 영상
 
+- 데모: https://youtu.be/97dcQw-aZC8 · 2:21 · Lite 화면에서 본 이 change — 「＋ 신청」 뒤 시작 시각 → 이름 짓기 단계가 첫 입력으로 지은 이름 · 영어 화면 신청은 영어 이름(name_language en) · 한국어로 지은 이름은 그대로 — 대역: 이 저장소의 실제 /generate-name(process_engine.handle_generate_name)만 띄워 로컬 Ollama qwen2.5-coder 7B 로(운영 모델 아님) · 첫 제출에 이름을 넣는 polling 자리와 단계 진행은 Lite 의 fakeCompletion · 화면 · Lite 서버 · 개발 DB 는 실제 · 이름은 가상 · 일부 공개
 - 구현 설명: https://youtu.be/HUZgQ-2ZIus · 3:11 · 원인 넷과 로컬 수 · 구성 · 판단 순서 · 이름 언어 · 고르지 않은 안 · 실제 화면 · 돌린 시험과 돌리지 않은 시험 · 되채우기는 계획만 — Lite instance-name-ai 와 함께 한 편 · 화면 사진은 Lite e2e 시험 사진(사진 속 새 이름은 시험의 이름 짓기 대역) · 일부 공개
 
 ## 검증
