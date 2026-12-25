@@ -152,6 +152,7 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - `kind: instance` 이면 `language` · `pattern` 을 받아 `generate_instance_name` 을 부른다.
 - 답은 `{"name": <지은 이름 또는 옛 대체 이름>, "generated": <모델이 지었나>}` 이다.
 - 채팅 이름은 대체 이름과 다를 때 `generated: true` 다.
+- LLM 키가 없어 모델을 만들지 못해도 오류(500)가 아니라 대체 이름과 `generated: false` 로 답한다. 모델을 만드는 일도 이름 짓기의 실패로 본다(검증 4회차 B4-1).
 - `name` 은 그대로이므로 예전 호출자(vue3 등)는 바뀌지 않는다. Lite 지도 엔진은 `generated: true` 일 때만 이름을 넣는다.
 
 - 접근과 사용 한도는 기존 `/generate-name` · `/complete` 와 같은 배치 규칙을 따른다. 이 change 는 입력 칸(`language` · `pattern` · `context`)과 답의 칸(`generated`)만 더했다.

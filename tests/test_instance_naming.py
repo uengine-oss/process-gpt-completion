@@ -333,6 +333,21 @@ def test_generate_name_endpoint_passes_the_values_a_name_pattern_asks_for(monkey
     assert "QT-<%=instance.instanceId%>" in model.prompts[0] and UUID in model.prompts[0]
 
 
+def test_generate_name_endpoint_without_an_llm_key_answers_the_fallback_not_an_error(monkeypatch):
+    # 키가 없으면 get_model 이 RuntimeError 를 낸다(llm_factory) — 그래도 500 이 아니라 대체 이름과 generated false
+    def no_key():
+        raise RuntimeError("Missing API key.")
+    monkeypatch.setattr(process_engine, "get_model", no_key)
+    app = FastAPI()
+    process_engine.add_routes_to_app(app)
+    client = TestClient(app)
+    res = client.post("/generate-name", json={"kind": "instance", "source": {"subject": "금형 40벌 견적"}, "process_name": "견적 요청"})
+    assert res.status_code == 200
+    assert res.json()["generated"] is False and res.json()["name"].startswith("견적 요청 · ")
+    chat = client.post("/generate-name", json={"kind": "chat", "source": "금형 견적 문의", "process_name": ""})
+    assert chat.status_code == 200 and chat.json()["generated"] is False
+
+
 def test_generate_name_endpoint_without_ai_returns_the_old_fallback_marked_not_generated(monkeypatch):
     res = _client(monkeypatch, FailingModel()).post("/generate-name", json={
         "kind": "instance", "source": {"subject": "금형 40벌 견적"}, "process_name": "견적 요청"})

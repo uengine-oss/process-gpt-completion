@@ -24,6 +24,15 @@ def get_model():
         _model = create_llm(streaming=True)
     return _model
 
+
+def _model_for_naming():
+    """이름 짓기의 모델. 키가 없거나 모델을 만들지 못하면 None — 이름 짓기는 실패로 끝나고 호출자는 대체 이름을 받는다(500 이 아니다)."""
+    try:
+        return get_model()
+    except Exception as e:
+        print(f"[WARN] generate-name: 모델을 만들지 못함 — 대체 이름으로 답함: {type(e).__name__}")
+        return None
+
 # parser 생성
 import re
 class CustomJsonOutputParser(SimpleJsonOutputParser):
@@ -83,7 +92,7 @@ async def handle_generate_name(request: Request):
     process_name = str(payload.get("process_name") or "")
     if kind == "instance":
         generated = await generate_instance_name(
-            get_model(),
+            _model_for_naming(),
             source=source,
             process_name=process_name,
             language=payload.get("language") or "ko",
@@ -92,7 +101,7 @@ async def handle_generate_name(request: Request):
             context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
         )
         return {"name": generated or fallback_semantic_name(kind, source, process_name), "generated": bool(generated)}
-    name = await generate_semantic_name(get_model(), kind=kind, source=source, process_name=process_name)
+    name = await generate_semantic_name(_model_for_naming(), kind=kind, source=source, process_name=process_name)
     return {"name": name, "generated": name != fallback_semantic_name(kind, source, process_name)}
     
 
