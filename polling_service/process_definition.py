@@ -114,6 +114,8 @@ class ProcessDefinition(BaseModel):
     gateways: Optional[List[ProcessGateway]] = []
     version_tag: Optional[str] = None
     version: Optional[str] = None
+    # 건 이름 형식(<%=instance.instanceId%> 같은 자리) — 이름 짓기 단계(semantic_naming)가 따르고, 그 형식으로 지은 이름은 기계적인 값으로 보지 않는다
+    instanceNamePattern: Optional[str] = None
 
     def is_starting_activity(self, activity_id: str) -> bool:
         """

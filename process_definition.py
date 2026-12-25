@@ -105,6 +105,8 @@ class ProcessDefinition(BaseModel):
     participants: Optional[Any] = None  # BPMN participant(Pool) 원본 — 단일 객체 또는 배열로 저장됨
     version_tag: Optional[str] = None
     version: Optional[str] = None
+    # 건 이름 형식 — polling_service/semantic_naming 이 따른다
+    instanceNamePattern: Optional[str] = None
 
     def _participants_as_list(self) -> List[dict]:
         if isinstance(self.participants, dict):
