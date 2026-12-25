@@ -9,6 +9,8 @@
 
 ## 피드백
 
+- 2026-12-25 16:08 spec-check 3회차에서 고칠 것 1 이 나와 처리했다.
+  - B4-1: 이름 형식을 읽는 곳을 `name_pattern_of` 하나로 모았다. 짓는 쪽(`resolve_instance_name`)과 저장하는 쪽(`_persist_process_data` → `needs_instance_name`)이 같은 함수를 쓴다. 그래서 형식 칸이 「null」이면 저장하는 쪽도 형식이 없는 것으로 읽는다. 형식이 「null」이고 이름이 「<옛 정의 이름>_<uuid>」인 진행 중 건에 새 이름이 저장되는지 시험했다. 형식이 id 를 넣게 한 건은 그대로 둔다.
 - 2026-12-25 15:07 spec-check 2회차에서 고칠 것 2 가 나와 모두 처리했다.
   - A1-1: 연락처를 빼는 규칙이 이름 형식보다 앞선다. 형식에는 역할 이름만 넘기고 담당자 endpoint(이메일)는 넘기지 않는다. 이를 스펙과 프롬프트에 적었다.
   - B4-1: 형식의 `instance.instanceId` 는 엔진의 인스턴스 id 그대로로 하고 시나리오를 맞췄다. 형식 이름은 160자까지 두어 잘리지 않는다. 실제 꼴의 id 로 시험을 더했다.
@@ -84,7 +86,7 @@
 
 ## 시험
 
-- `tests/test_instance_naming.py` 29건(새로 씀).
+- `tests/test_instance_naming.py` 30건(새로 씀).
   - 언제 짓는가: 빔 · 정의 이름 · 정의 id · 인스턴스 id · uuid · 옛 「<정의>_<uuid>」 · 정의 이름이 바뀐 뒤의 같은 꼴 · 하위 건 「:0」.
   - 뜻 있는 이름은 그대로 둔다. 다른 건의 uuid 는 상관없다. id 를 넣는 형식은 작성자의 선택이다.
   - 프롬프트: 한국어 · 영어 · 형식과 값. id · key 가 없다.
@@ -95,11 +97,12 @@
   - `/generate-name` 이 형식이 부를 값(`context`)을 받는다.
   - 형식 이름은 실제 꼴의 인스턴스 id 로도 잘리지 않고, 다음 단계에서 다시 짓지 않는다. 형식이 있으면 빈 입력도 짓는다. 형식에는 연락처를 빼라는 규칙이 앞선다.
   - `/generate-name` 의 `generated`: true · false.
-- `polling_service/tests/test_workitem_processor_unit.py` 이름 시험 11건(더함).
+  - 형식 칸 「null」은 어디서나 형식 없음이다(3회차).
+- `polling_service/tests/test_workitem_processor_unit.py` 이름 시험 13건(더함).
   - 정의 이름 → 첫 제출로 이름 · 옛 uuid 이름 다시 짓기 · 뜻 있는 이름은 모델 없이 그대로 · 이름 언어 en · 변수 매핑 뒤에도 en · 이름 형식이 프롬프트로 · AI 가 없으면 자리 표시.
   - 단계 판정 프롬프트에 이름 규칙이 없다.
-  - persist: 옛 이름 바꿈 · 뜻 있는 이름 안 덮음 · NEW 이름.
-- 모두 돌린 결과: `tests` 338 passed, `polling_service/tests` 360 passed. 모델은 대역이다.
+  - persist: 옛 이름 바꿈 · 뜻 있는 이름 안 덮음 · NEW 이름 · 형식 「null」인 옛 uuid 이름 바꿈 · id 를 넣는 형식 이름은 그대로(3회차).
+- 모두 돌린 결과: `tests` 339 passed, `polling_service/tests` 362 passed. 모델은 대역이다.
 
 ## 영상
 

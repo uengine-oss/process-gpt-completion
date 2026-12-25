@@ -148,6 +148,12 @@ def mechanical_instance_names(
     return {v for v in values if v}
 
 
+def name_pattern_of(pattern: Any) -> str:
+    """정의의 이름 형식(instanceNamePattern). 빈 값 · 「null」(정의 JSON 이 형식 없음을 그렇게 남긴다)은 형식 없음 ''."""
+    text = str(pattern or "").strip()
+    return "" if text.lower() == "null" else text
+
+
 def needs_instance_name(
     current_name: Any,
     *,
@@ -173,7 +179,7 @@ def needs_instance_name(
     # 이 건 자신의 uuid 가 이름에 그대로 들어 있다(옛 「<정의 이름>_<uuid>」 · 정의 이름이 바뀐 뒤의 같은 꼴).
     # 단 정의가 이름 형식(instanceNamePattern)으로 id 를 넣으라고 정했다면 그것은 정의 작성자의 선택이라 두는 것이다.
     suffix = instance_id_suffix(instance_id)
-    if suffix and suffix in name and not str(pattern or "").strip():
+    if suffix and suffix in name and not name_pattern_of(pattern):
         return True
     return False
 
@@ -236,9 +242,7 @@ async def generate_instance_name(
     """AI 가 지은 건 이름. AI 를 쓸 수 없거나 입력이 비었으면 None — 부르는 쪽은 지금 이름(자리 표시)을 그대로 두고
     다음 단계에서 다시 짓는다(기계적인 대체 이름을 저장해 굳히지 않는다)."""
     source_text = "" if source in (None, "", {}, []) else _compact_text(source)
-    pattern_text = str(pattern or "").strip()
-    if pattern_text.lower() == "null":
-        pattern_text = ""
+    pattern_text = name_pattern_of(pattern)
     if not source_text and not pattern_text:
         return None
     lang = normalize_name_language(language)
@@ -273,7 +277,7 @@ async def resolve_instance_name(
     - 비었거나 기계적인 값이면 AI 로 짓고, AI 를 못 쓰면 지금 이름(없으면 정의 이름)을 그대로 — 다음 단계에서 다시 짓는다.
     """
     current = str(current_name or "").strip()
-    pattern_text = "" if str(pattern or "").strip().lower() in ("", "null") else str(pattern).strip()
+    pattern_text = name_pattern_of(pattern)
     if not needs_instance_name(
         current,
         process_name=process_name,

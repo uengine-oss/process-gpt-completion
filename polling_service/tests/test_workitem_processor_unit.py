@@ -1622,7 +1622,7 @@ class _InstForPersist:
         return {"proc_inst_id": self.proc_inst_id, "proc_inst_name": self.proc_inst_name}
 
 
-def _persist(wiproc, monkeypatch, inst, new_name):
+def _persist(wiproc, monkeypatch, inst, new_name, pattern=None):
     saved = []
     for fn in ("upsert_todo_workitems", "upsert_cancelled_workitem"):
         monkeypatch.setattr(wiproc, fn, lambda *_a, **_k: None)
@@ -1630,7 +1630,7 @@ def _persist(wiproc, monkeypatch, inst, new_name):
     monkeypatch.setattr(wiproc, "upsert_next_workitems", lambda *_a, **_k: [])
     monkeypatch.setattr(wiproc, "upsert_process_instance", lambda pi, *_a, **_k: (saved.append(pi.proc_inst_name), pi))
     result = types.SimpleNamespace(instanceName=new_name, processDefinitionId="quote")
-    wiproc._persist_process_data(inst, result, {}, types.SimpleNamespace(processDefinitionName="견적"), "localhost")
+    wiproc._persist_process_data(inst, result, {}, types.SimpleNamespace(processDefinitionName="견적", instanceNamePattern=pattern), "localhost")
     return saved[0]
 
 
@@ -1640,6 +1640,17 @@ def test_persist_replaces_a_legacy_uuid_name_of_a_running_instance(wiproc, monke
 
 def test_persist_never_overwrites_a_meaningful_name(wiproc, monkeypatch):
     assert _persist(wiproc, monkeypatch, _InstForPersist("견적 · 한빛제조 사출기"), "견적 · 가나정밀 금형 40벌") == "견적 · 한빛제조 사출기"
+
+
+def test_persist_reads_a_null_name_pattern_as_no_pattern(wiproc, monkeypatch):
+    # 정의 JSON 의 형식 칸이 「null」 — 정의 이름이 바뀐 옛 uuid 건도 새 이름이 저장된다(짓는 쪽과 저장하는 쪽이 같은 형식 읽기)
+    inst = _InstForPersist(f"영업활동_옛이름_{_NAME_UUID}")
+    assert _persist(wiproc, monkeypatch, inst, "견적 · 가나정밀 금형 40벌", pattern="null") == "견적 · 가나정밀 금형 40벌"
+
+
+def test_persist_keeps_a_pattern_name_with_the_instance_id(wiproc, monkeypatch):
+    inst = _InstForPersist(f"QT-{_NAME_UUID}")
+    assert _persist(wiproc, monkeypatch, inst, "견적 · 가나정밀 금형 40벌", pattern="QT-<%=instance.instanceId%>") == f"QT-{_NAME_UUID}"
 
 
 def test_persist_names_a_new_instance(wiproc, monkeypatch):

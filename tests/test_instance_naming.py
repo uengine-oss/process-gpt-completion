@@ -93,6 +93,12 @@ def test_a_pattern_that_puts_the_id_in_the_name_is_the_authors_choice():
     assert _needs(DEF_NAME, pattern="uEngine_<%=instance.instanceId%>") is True
 
 
+def test_a_null_name_pattern_is_no_pattern_everywhere():
+    from semantic_naming import name_pattern_of
+    assert name_pattern_of("null") == "" and name_pattern_of(" NULL ") == "" and name_pattern_of(None) == ""
+    assert _needs(f"영업활동_옛이름_{UUID}", pattern="null") is True
+
+
 def test_a_child_instance_without_a_reason_needs_a_name():
     assert _needs(":0", execution_scope="0") is True
     assert _needs("가나정밀:0", execution_scope="0") is False
