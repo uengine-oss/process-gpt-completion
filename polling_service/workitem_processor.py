@@ -5,7 +5,7 @@ from llm_factory import create_llm
 from pydantic import BaseModel
 from typing import Dict, List, Optional, Any, Tuple
 import json
-from semantic_naming import generate_semantic_name
+from semantic_naming import name_language_of, needs_instance_name, resolve_instance_name
 from checkpoint_check import (
     checkpoint_items, draft_payload, handed_note, is_agent_result, judge_checkpoints,
     parse_output, review_person,
@@ -525,7 +525,6 @@ Runtime Context:
 - today: {today}
 - gateway_condition_data: {gateway_condition_data}
 - sequence_conditions: {sequence_conditions}
-- instance_name_pattern: {instance_name_pattern}
 
 Instructions:
 1) 기본 완료 조건
@@ -533,10 +532,7 @@ Instructions:
 - 결과는 "DONE" 으로 출력한다. 진행할 수 없는 다른 사유(cannotProceedErrors)가 있을 때만 "PENDING".
 - 현재 activity_id를 type="activity" 으로 completedActivities에 추가한다.
 
-2) Instance Name
-- Use instance_name_pattern if provided; otherwise fallback to "processDefinitionId.key" from submitted_output, with total length ≤ 20 characters.
-
-3) Output
+2) Output
 - 반드시 아래 JSON만 출력한다. 추가 설명 금지.
 
 
@@ -1915,11 +1911,23 @@ def _persist_process_data(process_instance: ProcessInstance, process_result: Pro
     next_workitems = upsert_next_workitems(process_instance.model_dump(), process_result_json, process_definition, tenant_id)
     
     # Upsert process instance
+    # instanceName 은 handle_workitem 의 이름 짓기 단계(resolve_instance_name)가 정한 값이다. 지금 이름이 기계적인 값일 때만
+    # 바꾼다 — 뜻 있는 이름은 덮어쓰지 않는다(옛 코드는 정의 이름과 같을 때만 바꿔 「<정의 이름>_<uuid>」가 그대로 남았다).
     default_instance_name = getattr(process_definition, "processDefinitionName", None)
-    if process_result.instanceName and (
-        process_instance.status == "NEW"
-        or not process_instance.proc_inst_name
-        or process_instance.proc_inst_name == default_instance_name
+    if (
+        process_result.instanceName
+        and process_result.instanceName != process_instance.proc_inst_name
+        and (
+            process_instance.status == "NEW"
+            or needs_instance_name(
+                process_instance.proc_inst_name,
+                process_name=default_instance_name,
+                definition_id=process_result.processDefinitionId,
+                instance_id=process_instance.proc_inst_id,
+                execution_scope=getattr(process_instance, "execution_scope", None),
+                pattern=getattr(process_definition, "instanceNamePattern", None) or "",
+            )
+        )
     ):
         process_instance.proc_inst_name = process_result.instanceName
     _, process_instance = upsert_process_instance(process_instance, tenant_id, process_definition)
@@ -4949,19 +4957,24 @@ async def handle_workitem(workitem):
         else:
             user_email_for_prompt = ','.join(workitem['user_id'].split(','))
             
-        # 최초 제출값을 기반으로 사용자 식별이 쉬운 인스턴스명을 한 번 생성한다.
-        # 이후 단계에서는 이미 저장된 이름을 유지해 목록 정렬/표시가 흔들리지 않게 한다.
+        # 건 이름은 이름 짓기 한 단계(semantic_naming)가 정한다. 이름이 비었거나 우리가 기계적으로 넣은 값(정의 이름 그대로 ·
+        # 정의 id · 인스턴스 id · 옛 「<정의 이름>_<uuid>」)일 때만 이번 제출값으로 짓고, 뜻 있는 이름이 붙은 뒤에는 그대로 둔다
+        # (목록 정렬/표시가 흔들리지 않게). AI 를 못 쓰면 자리 표시 이름을 그대로 두고 다음 단계에서 다시 짓는다.
+        # 이름 언어는 건을 만들 때 남긴 값(Lite 영문판 'en'), 정의의 이름 형식(instanceNamePattern)이 있으면 그 형식을 따른다.
         process_instance = fetch_process_instance(process_instance_id, tenant_id)
         process_name = process_definition_json.get("processDefinitionName") or process_definition_id
-        if process_instance and process_instance.proc_inst_name and process_instance.proc_inst_name != process_name:
-            instance_name = process_instance.proc_inst_name
-        else:
-            instance_name = await generate_semantic_name(
-                model,
-                kind="instance",
-                source=output,
-                process_name=process_name,
-            )
+        instance_name = await resolve_instance_name(
+            model,
+            current_name=getattr(process_instance, "proc_inst_name", None) if process_instance else None,
+            process_name=process_name,
+            definition_id=process_definition_id,
+            instance_id=process_instance_id,
+            source=output,
+            language=name_language_of(getattr(process_instance, "variables_data", None)) if process_instance else "ko",
+            pattern=process_definition_json.get("instanceNamePattern") or "",
+            execution_scope=getattr(process_instance, "execution_scope", None) if process_instance else None,
+            context={"roles": workitem.get('assignees', [])},
+        )
 
         completed_json = {
             "instanceId": process_instance_id,
@@ -5001,7 +5014,6 @@ async def handle_workitem(workitem):
             "role_bindings": workitem.get('assignees', []),
 
             "instance_id": process_instance_id,
-            "instance_name_pattern": process_definition_json.get("instanceNamePattern") or "null",
             "process_definition_id": process_definition_id,
             "activity_id": activity_id,
             "user_email": user_email_for_prompt,

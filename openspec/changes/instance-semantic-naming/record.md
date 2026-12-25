@@ -1,0 +1,64 @@
+# 기록 — instance-semantic-naming
+
+## 요청 · 첨부
+
+- 2026-12-25 13:56 PO 채팅. 같은 날 화면 기록 13:37 을 함께 보냈다. 그 화면에서는 보드 카드와 업무 화면의 건 이름이 uuid 로 보여 서로 구분되지 않았다.
+  - 요청 원문: 「프로세스 제목들이 뭔가 의미있는 이름들로 남아야 하는데 … uuid 는 의미로 구분이 안된다. 이름을 구분될 수 있는 명칭을 작명하는 AI 단계가 있어야 하는데. completion 이나 어딘가 그런게 있나?」
+  - 해석은 proposal.md 에 있다.
+- 함께 가는 change 는 process-gpt-lite `instance-name-ai` 다.
+
+## 피드백
+
+## 결정 · 번호
+
+- 갈래 A 로 진행했다. 곧바로 구현하고, 스펙 · 설계는 구현 뒤에 역으로 썼다. PO 요청이므로 proposal 승인은 없다.
+- 가지는 origin/main 2e29a7e 에서 갈라졌다.
+- 결정은 design.md D1~D6 이다. 따로 D-MMDD-NN 을 두지 않았다.
+- 운영 SQL · 설정 바꿈은 없다(deploy.json 없음). 기존 건 되채우기는 design.md 「기존 건 되채우기 계획」에 계획만 적었고 실행하지 않았다.
+- 이 저장소의 `.gitignore` 에 `openspec/` 이 들어 있다. 그래서 이 change 폴더는 `git add -f` 로 넣었다. `.gitignore` 에서 `openspec/` 을 뺄지는 PO 가 고를 일이다.
+
+## 확인할 것의 답
+
+- ① 실제 uuid 같은 이름이 생기는 길은 셋이다. 근거는 design.md Context 에 있다.
+  - 옛 polling 이 이름을 「<정의 이름>_<uuid>」로 붙였다(07-20 커밋 `c10c844` 전 코드).
+  - 그 뒤 코드는 이름이 정의 이름과 같을 때만 다시 지었다. 그래서 uuid 이름이 굳었다.
+  - AI 가 실패했을 때의 대체 이름 「<정의 이름> · {…」도 저장돼 굳었다.
+  - 단계 판정 프롬프트의 `processDefinitionId.key` 대체 규칙은 그 출력이 병합되지 않아 효과가 없는 글이었다. 다만 그보다 옛 코드에서는 key 를 자른 이름이 생겼다.
+  - 로컬 개발 DB: 모든 건 684 가운데 기계적 33 · 대체 이름 156.
+- ② instance_name_pattern 을 쓰는 정의는 로컬에 0건이다. 그래도 형식이 있으면 이름 짓기 단계가 그 형식을 따르게 했다(D5).
+
+## 한 일
+
+- **이름 짓기 한 단계**: `polling_service/semantic_naming.py`
+  - `needs_instance_name` · `mechanical_instance_names`: 아는 값과 비교한다.
+  - `generate_instance_name`: 한 · 영 프롬프트, 이름 형식을 따르고, 못 지으면 None 을 돌려준다.
+  - `resolve_instance_name`: 뜻 있는 이름이면 그대로 두고, 기계적이면 짓고, 실패하면 자리 표시를 돌려준다.
+  - `name_language_of` · `name_language_variable`.
+  - 루트 `semantic_naming.py` 는 이 이름들을 다시 내보낸다.
+- **polling**: `polling_service/workitem_processor.py`
+  - 단계 판정 프롬프트에서 이름 규칙 · key 대체 · 이름 형식 입력을 지웠다.
+  - handle_workitem 이 `resolve_instance_name` 을 부른다. 이름 언어는 건 변수에서, 이름 형식은 정의에서 읽는다.
+  - `_persist_process_data` 는 지금 이름이 기계적일 때만 바꾼다.
+- **시작 · 이름 요청**: `process_engine.py`
+  - `/complete` 가 `name_language` 를 받아 건 변수 `__name_language` 로 남긴다.
+  - `/generate-name` 이 `kind: instance` 의 `language` · `pattern` 을 받고, `generated` 를 함께 돌려준다.
+
+## 시험
+
+- `tests/test_instance_naming.py` 22건(새로 씀).
+  - 언제 짓는가: 빔 · 정의 이름 · 정의 id · 인스턴스 id · uuid · 옛 「<정의>_<uuid>」 · 정의 이름이 바뀐 뒤의 같은 꼴 · 하위 건 「:0」.
+  - 뜻 있는 이름은 그대로 둔다. 다른 건의 uuid 는 상관없다. id 를 넣는 형식은 작성자의 선택이다.
+  - 프롬프트: 한국어 · 영어 · 형식과 값. id · key 가 없다.
+  - 실패하면 None 이고, 빈 입력이면 모델을 부르지 않는다. 옛 호출자의 대체는 그대로다.
+  - resolve: 그대로 둠 · 다시 지음 · 자리 표시 · 언어와 형식을 넘김.
+  - 이름 언어: 건 변수에 남긴다.
+  - `/generate-name` 의 `generated`: true · false.
+- `polling_service/tests/test_workitem_processor_unit.py` 이름 시험 10건(더함).
+  - 정의 이름 → 첫 제출로 이름 · 옛 uuid 이름 다시 짓기 · 뜻 있는 이름은 모델 없이 그대로 · 이름 언어 en · 이름 형식이 프롬프트로 · AI 가 없으면 자리 표시.
+  - 단계 판정 프롬프트에 이름 규칙이 없다.
+  - persist: 옛 이름 바꿈 · 뜻 있는 이름 안 덮음 · NEW 이름.
+- 모두 돌린 결과: `tests` 331 passed, `polling_service/tests` 359 passed. 모델은 대역이다.
+
+## 영상
+
+## 검증

@@ -1457,3 +1457,173 @@ def test_completion_prompt_no_longer_marks_pending_by_checkpoints(wiproc):
     text = wiproc.prompt_completed.template
     assert "checkpoints 때문에 \"PENDING\" 을 내지 않는다" in text
     assert "checkpoints 만족하는지를 기준으로" not in text
+
+
+# ------------------------------------------------------------
+# 건 이름 — 이름 짓기 한 단계(change instance-semantic-naming)
+# ------------------------------------------------------------
+_NAME_UUID = "5beb2108-6ee5-4d73-a0c9-1f501f3bd42f"
+
+
+class _NamingModel:
+    """이름 짓기 단계만 부르는 모델 — 받은 프롬프트를 남긴다."""
+
+    def __init__(self, name="견적 · 가나정밀 금형 40벌"):
+        self.name = name
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        self.prompts.append(prompt)
+        name = self.name
+
+        class R:
+            content = json.dumps({"name": name}, ensure_ascii=False)
+
+        return R()
+
+
+def _person_workitem(**over):
+    row = {
+        "id": "wi-quote", "activity_id": "Quote", "activity_name": "견적 작성", "proc_def_id": "quote",
+        "proc_inst_id": f"quote.{_NAME_UUID}", "tenant_id": "localhost", "user_id": "kim", "username": "김",
+        "assignees": [{"name": "영업", "endpoint": ["kim"]}], "retry": 0, "status": "SUBMITTED",
+        "output": {"quote_form": {"customer": "가나정밀", "item": "금형", "quantity": 40}},
+    }
+    row.update(over)
+    return row
+
+
+def _naming_harness(wiproc, monkeypatch, *, current_name, model, variables_data=None):
+    seen = _checkpoint_harness(wiproc, monkeypatch, _person_workitem(), [], model, kinds={"kim": "user"})
+    proc_inst = types.SimpleNamespace(
+        proc_inst_id=f"quote.{_NAME_UUID}", proc_inst_name=current_name, proc_def_version=None,
+        role_bindings=[{"name": "영업", "endpoint": ["kim"]}], variables_data=variables_data or [], execution_scope=None,
+    )
+    monkeypatch.setattr(wiproc, "fetch_process_instance", lambda *_a, **_k: proc_inst)
+
+    def determination(completed_json, chain_input):
+        seen["instance_name"] = completed_json["instanceName"]
+        seen["completed_input"] = chain_input
+        return completed_json
+
+    monkeypatch.setattr(wiproc, "run_completed_determination", determination)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_instance_named_from_the_first_hand_in_when_it_still_has_the_definition_name(wiproc, monkeypatch):
+    model = _NamingModel()
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model)
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == "견적 · 가나정밀 금형 40벌"
+    (prompt,) = model.prompts
+    assert "가나정밀" in prompt and '프로세스명 "견적"' in prompt
+    assert _NAME_UUID not in prompt  # 이름 형식이 없으면 id 를 보여 주지 않는다
+
+
+@pytest.mark.asyncio
+async def test_legacy_uuid_name_is_named_again(wiproc, monkeypatch):
+    model = _NamingModel()
+    seen = _naming_harness(wiproc, monkeypatch, current_name=f"견적_{_NAME_UUID}", model=model)
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == "견적 · 가나정밀 금형 40벌"
+
+
+@pytest.mark.asyncio
+async def test_meaningful_instance_name_is_kept_without_a_model_call(wiproc, monkeypatch):
+    model = _NamingModel()
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적 · 한빛제조 사출기", model=model)
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == "견적 · 한빛제조 사출기"
+    assert model.prompts == []
+
+
+@pytest.mark.asyncio
+async def test_instance_name_in_the_language_kept_with_the_instance(wiproc, monkeypatch):
+    model = _NamingModel("Quote · Gana Precision 40 molds")
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model,
+                           variables_data=[{"key": "__name_language", "name": "이름 언어", "value": "en"}])
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == "Quote · Gana Precision 40 molds"
+    assert "Write it in English" in model.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_instance_name_pattern_goes_to_the_naming_step(wiproc, monkeypatch):
+    model = _NamingModel(f"QT-{_NAME_UUID}")
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model)
+    monkeypatch.setattr(wiproc, "fetch_process_definition_by_version",
+                        lambda *_a, **_k: {"processDefinitionName": "견적", "gateways": [], "events": [],
+                                           "instanceNamePattern": "QT-<%=instance.instanceId%>"})
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert seen["instance_name"] == f"QT-{_NAME_UUID}"
+    assert "QT-<%=instance.instanceId%>" in model.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_without_ai_the_placeholder_stays_to_be_named_next_step(wiproc, monkeypatch):
+    class _Down:
+        calls = 0
+
+        async def ainvoke(self, _prompt):
+            _Down.calls += 1
+            raise RuntimeError("LLM proxy timeout")
+
+    seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=_Down())
+
+    await wiproc.handle_workitem(_person_workitem())
+
+    assert _Down.calls == 1
+    assert seen["instance_name"] == "견적"  # 「견적 · {"quote_form": …」 같은 대체 이름을 저장해 굳히지 않는다
+
+
+def test_step_judgment_prompt_no_longer_names_the_instance(wiproc):
+    text = wiproc.prompt_completed.template
+    assert "processDefinitionId.key" not in text
+    assert "instance_name_pattern" not in text
+    assert "Instance Name" not in text
+
+
+class _InstForPersist:
+    def __init__(self, name, status="RUNNING"):
+        self.proc_inst_id = f"quote.{_NAME_UUID}"
+        self.proc_inst_name = name
+        self.status = status
+        self.execution_scope = None
+
+    def model_dump(self):
+        return {"proc_inst_id": self.proc_inst_id, "proc_inst_name": self.proc_inst_name}
+
+
+def _persist(wiproc, monkeypatch, inst, new_name):
+    saved = []
+    for fn in ("upsert_todo_workitems", "upsert_cancelled_workitem"):
+        monkeypatch.setattr(wiproc, fn, lambda *_a, **_k: None)
+    monkeypatch.setattr(wiproc, "upsert_completed_workitem", lambda *_a, **_k: [])
+    monkeypatch.setattr(wiproc, "upsert_next_workitems", lambda *_a, **_k: [])
+    monkeypatch.setattr(wiproc, "upsert_process_instance", lambda pi, *_a, **_k: (saved.append(pi.proc_inst_name), pi))
+    result = types.SimpleNamespace(instanceName=new_name, processDefinitionId="quote")
+    wiproc._persist_process_data(inst, result, {}, types.SimpleNamespace(processDefinitionName="견적"), "localhost")
+    return saved[0]
+
+
+def test_persist_replaces_a_legacy_uuid_name_of_a_running_instance(wiproc, monkeypatch):
+    assert _persist(wiproc, monkeypatch, _InstForPersist(f"견적_{_NAME_UUID}"), "견적 · 가나정밀 금형 40벌") == "견적 · 가나정밀 금형 40벌"
+
+
+def test_persist_never_overwrites_a_meaningful_name(wiproc, monkeypatch):
+    assert _persist(wiproc, monkeypatch, _InstForPersist("견적 · 한빛제조 사출기"), "견적 · 가나정밀 금형 40벌") == "견적 · 한빛제조 사출기"
+
+
+def test_persist_names_a_new_instance(wiproc, monkeypatch):
+    assert _persist(wiproc, monkeypatch, _InstForPersist("견적", status="NEW"), "견적 · 가나정밀 금형 40벌") == "견적 · 가나정밀 금형 40벌"

@@ -7,7 +7,7 @@ from database import fetch_process_definition_by_version, fetch_organization_cha
 from process_definition import load_process_definition, convert_definition_to_raw_json
 from compensation_handler import generate_compensation
 from deterministic_generator import REWORK_DISTRUST_THRESHOLD, count_reworked_code_runs
-from semantic_naming import generate_semantic_name
+from semantic_naming import fallback_semantic_name, generate_instance_name, generate_semantic_name, name_language_variable
 
 import traceback
 import uuid
@@ -69,21 +69,32 @@ async def handle_submit(request: Request):
 
 
 async def handle_generate_name(request: Request):
-    """Generate a stable, user-identifiable title without blocking core flows on AI errors."""
+    """Generate a stable, user-identifiable title without blocking core flows on AI errors.
+
+    kind=instance 는 건 이름 짓기 한 단계(semantic_naming.generate_instance_name)를 그대로 쓴다 — language('ko' · 'en'),
+    pattern(정의의 instanceNamePattern)을 받는다. AI 를 못 쓰면 예전처럼 대체 이름을 돌려주되 generated=false 로 알려,
+    부르는 쪽(Lite 지도 엔진 등)이 대체 이름을 저장해 굳히지 않게 한다.
+    """
     payload = await request.json()
     kind = str(payload.get("kind") or "chat").strip().lower()
     if kind not in {"chat", "instance"}:
         raise HTTPException(status_code=400, detail="kind must be 'chat' or 'instance'")
-    name = await generate_semantic_name(
-        get_model(),
-        kind=kind,
-        source=payload.get("source"),
-        process_name=str(payload.get("process_name") or ""),
-    )
-    return {"name": name}
+    source = payload.get("source")
+    process_name = str(payload.get("process_name") or "")
+    if kind == "instance":
+        generated = await generate_instance_name(
+            get_model(),
+            source=source,
+            process_name=process_name,
+            language=payload.get("language") or "ko",
+            pattern=payload.get("pattern") or "",
+        )
+        return {"name": generated or fallback_semantic_name(kind, source, process_name), "generated": bool(generated)}
+    name = await generate_semantic_name(get_model(), kind=kind, source=source, process_name=process_name)
+    return {"name": name, "generated": name != fallback_semantic_name(kind, source, process_name)}
     
 
-async def create_process_instance(process_definition, process_instance_id, is_initiate=False, role_bindings=[], project_id=None, start_event_id=None, process_definition_id=None):
+async def create_process_instance(process_definition, process_instance_id, is_initiate=False, role_bindings=[], project_id=None, start_event_id=None, process_definition_id=None, name_language=None):
     try:
         # When the start request carries no role bindings (e.g. the UI "start" button sends
         # role_mappings:[]), fall back to the process definition's own roles so downstream
@@ -127,10 +138,15 @@ async def create_process_instance(process_definition, process_instance_id, is_in
             "version": getattr(process_definition, 'version', None),
         }
         # 다중 시작 정의에서 선택된 시작 이벤트 기록 — polling placeholder 생성·실행 이력 조회 근거 (specs/010 FR-004)
+        variables = []
         if start_event_id:
-            process_instance_data["variables_data"] = [
-                {"key": "__start_event_id", "name": "시작 이벤트", "value": start_event_id}
-            ]
+            variables.append({"key": "__start_event_id", "name": "시작 이벤트", "value": start_event_id})
+        # 건 이름을 지을 언어(Lite 영문판이 'en' 을 넘긴다) — polling 의 이름 짓기 단계가 읽는다. 처음 이름(정의 이름)은 자리 표시다.
+        language_variable = name_language_variable(name_language)
+        if language_variable:
+            variables.append(language_variable)
+        if variables:
+            process_instance_data["variables_data"] = variables
         insert_process_instance(process_instance_data)
     except Exception as e:
         print(traceback.format_exc())
@@ -283,7 +299,7 @@ async def submit_workitem(input: dict):
             process_definition = load_process_definition(process_definition_json) if process_definition_json else None
         if process_instance is None:
             print(f"[SUBMIT][{trace_id}] create_process_instance proc_inst_id={process_instance_id} tenant_id={tenant_ctx} start_event_id={start_event_id}")
-            await create_process_instance(process_definition, process_instance_id, False, role_bindings, project_id, start_event_id, process_definition_id=process_definition_id)
+            await create_process_instance(process_definition, process_instance_id, False, role_bindings, project_id, start_event_id, process_definition_id=process_definition_id, name_language=input.get('name_language'))
     else:
         raise HTTPException(status_code=400, detail="Process instance id is required")
     
