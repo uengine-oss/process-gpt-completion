@@ -42,7 +42,7 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 
 **Goals:**
 - 건 이름을 정하는 곳을 이름 짓기 한 단계(`semantic_naming`)로 모은다. 단계 판정 프롬프트는 이름을 정하지 않는다.
-- 이름이 비었거나 기계적인 값이면 다음 사람 단계 제출 때 그 제출 값으로 다시 짓는다. 뜻 있는 이름은 모델을 부르지 않고 그대로 둔다.
+- 이름이 비었거나 기계적인 값이면 다음 단계 제출(사람 · 에이전트) 때 그 제출 값으로 다시 짓는다. 뜻 있는 이름은 모델을 부르지 않고 그대로 둔다.
 - 기계적인 값인지는 이 건에 대해 엔진이 아는 값과의 비교로만 가린다. 뜻을 정규식 · 규칙으로 판단하지 않는다.
 - 이름 언어(ko · en)를 건과 함께 남겨 Lite 영문판도 같은 단계를 쓴다.
 - 정의의 이름 형식이 있으면 그 형식을 이름 짓기 단계에 넘긴다.
@@ -73,7 +73,7 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
   1. 지금 이름이 뜻 있는 이름이면 그대로 돌려준다. 모델은 부르지 않는다.
   2. 기계적인 이름이면 `generate_instance_name` 으로 이번 제출 값에서 이름을 짓는다.
   3. 짓지 못하면 지금 이름(없으면 정의 이름)을 그대로 돌려준다.
-- `workitem_processor.handle_workitem` 은 사람 단계 제출마다 이 함수를 부른다.
+- `workitem_processor.handle_workitem` 은 단계 제출마다(사람 · 에이전트 단계, 서비스 단계는 빼고) 이 함수를 부른다. 서비스 단계는 `handle_service_workitem` 이 곧바로 DONE 으로 저장하므로 이름을 짓지 않는다. 그 건의 이름은 다음 단계에서 짓는다.
   - 예전에도 같은 자리에서 `fetch_process_instance` 로 지금 이름을 읽었으므로 읽기가 늘지 않는다.
   - 모델은 이름이 기계적인 동안에만 불린다.
 - `_persist_process_data` 는 다음 둘이 모두 맞을 때만 이름을 바꾼다. 그래서 뜻 있는 이름은 덮어쓰지 않는다.
@@ -84,7 +84,7 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 
 **선택하지 않은 안:**
 - 단계 판정 프롬프트가 이름도 내게 하기 — 그 출력의 `instanceName` 은 이미 병합되지 않았다(Context 4). 이름 규칙과 단계 판정이 한 프롬프트에 섞여 있어서 key 대체 같은 규칙이 끼어들었다.
-- 시작(`create_process_instance`) 때 한 번 짓기 — 시작 요청은 polling 과 따로 돌고, 그 건을 구분할 입력은 첫 사람 단계 제출에서 생긴다. 시작 때 지으면 정의 이름과 다를 것이 없다.
+- 시작(`create_process_instance`) 때 한 번 짓기 — 시작 요청은 polling 과 따로 돌고, 그 건을 구분할 입력은 첫 단계 제출에서 생긴다. 시작 때 지으면 정의 이름과 다를 것이 없다.
 
 ### D2 기계적인 이름은 아는 값과의 비교로만
 
@@ -118,6 +118,8 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - polling 은 `name_language_of(variables_data)` 로 읽는다. 값이 `en` 이거나 `en-` 으로 시작하면 영어, 그 밖은 한국어다.
   - 변수 매핑이 한 번 저장되면 `variables_data` 가 `[{key, value}]` 목록에서 `{key: value}` 사전으로 바뀐다(`mapper_runtime.merge_variables_data`). 그래서 두 꼴을 모두 읽는다.
 - 하위 건(callActivity · 다중 인스턴스)을 만들 때는 `inherit_name_language` 로 부모 건의 이름 언어를 물려준다. 부모에 남긴 값이 있을 때만이다.
+  - 다중 인스턴스 계획기가 붙이는 하위 건의 까닭(「<까닭>:<범위>」)은 지금도 한국어로 쓰라고 정해져 있다. 그래서 영어 건의 하위 건 이름은 까닭이 있으면 한국어로 남는다. 계획기에 이름 언어를 넘기는 일은 이 change 범위 밖이며, 다음에 할 일로 둔다.
+- 두 꼴을 읽는 일은 `mapper_runtime.read_variables_data` 도 한다. 그런데 `semantic_naming` 은 루트(`semantic_naming.py` → `polling_service.semantic_naming`)에서도 불러 쓰는 모듈이다. 그래서 polling 경로에서만 풀리는 `mapper_runtime` 을 불러오지 않고, 이름 언어 한 칸만 직접 읽는다.
 - 프롬프트 두 판:
   - 한국어 판은 「한국어로 씁니다」, 영어 판은 「Write it in English」. 최대 길이는 ko 50 · en 70.
   - 두 판 모두 「<프로세스 이름> · <입력 요약>」 꼴로 쓰고, 같은 프로세스의 다른 건과 구분되게 지으라고 한다.
@@ -131,7 +133,12 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 ### D5 이름 형식은 이름 짓기 단계로
 
 - 정의에 이름 형식(`instanceNamePattern`)이 있으면 프롬프트에 그 형식을 넣는다. 기본 꼴 대신 형식을 그대로 따르라고 쓴다.
-- 형식이 부를 수 있는 값도 함께 준다: `instance.instanceId` · `definition.id` · `definition.name` · 역할.
+- 형식이 부를 수 있는 값도 함께 준다.
+  - `instance.instanceId`: 엔진의 인스턴스 id 그대로(「<정의 id>.<uuid>」)
+  - `definition.id` · `definition.name`
+  - 역할 이름. 담당자 endpoint(이메일)는 넘기지 않는다. 연락처를 빼는 규칙이 형식보다 앞서므로, 형식이 연락처를 부르면 그 자리는 역할 이름으로 채우라고 프롬프트에 쓴다.
+- 형식으로 지은 이름은 160자까지 둔다. 기본 꼴의 50 · 70자로 자르면 인스턴스 id 를 넣는 형식이 깨지기 때문이다.
+- 정의 모델(`ProcessDefinition`)에 `instanceNamePattern` 칸을 더했다. 그래서 `_persist_process_data` 의 다시 확인도 형식을 읽는다. 전에는 이 칸이 모델에 없어 늘 빈 값이었다.
 - 형식이 없으면 이 값들을 주지 않는다. key · uuid 대체가 다시 생기지 않게 하려는 것이다.
 - 형식이 id 를 넣게 한 정의는 그 이름을 기계적인 값으로 보지 않는다(D2). 형식 칸의 「null」 · 빈 값은 형식이 없는 것이다.
 - 형식이 있으면 입력이 비어도 이름 짓기 단계를 부른다. 형식과 값만으로 지을 수 있기 때문이다.
@@ -146,6 +153,8 @@ PO 가 본 화면은 이랬다. 보드 카드와 업무 화면의 건 이름이 
 - 답은 `{"name": <지은 이름 또는 옛 대체 이름>, "generated": <모델이 지었나>}` 이다.
 - 채팅 이름은 대체 이름과 다를 때 `generated: true` 다.
 - `name` 은 그대로이므로 예전 호출자(vue3 등)는 바뀌지 않는다. Lite 지도 엔진은 `generated: true` 일 때만 이름을 넣는다.
+
+- 접근과 사용 한도는 기존 `/generate-name` · `/complete` 와 같은 배치 규칙을 따른다. 이 change 는 입력 칸(`language` · `pattern` · `context`)과 답의 칸(`generated`)만 더했다.
 
 **선택하지 않은 안:** 못 지으면 오류 코드나 빈 이름을 주기 — 예전 호출자가 깨진다.
 
@@ -239,7 +248,7 @@ sequenceDiagram
 
 ```sql
 with t as (
-  select i.tenant_id, i.proc_inst_id, i.proc_inst_name n, i.proc_def_id, d.name dn,
+  select i.tenant_id, i.proc_inst_id, i.proc_inst_name n, i.proc_def_id, d.name dn, i.execution_scope sc,
          nullif(reverse(split_part(reverse(i.proc_inst_id), '.', 1)), i.proc_inst_id) as sfx,   -- 마지막 '.' 뒤(uuid)
          coalesce(nullif(d.definition->>'instanceNamePattern', ''), 'null') <> 'null' as has_pattern
   from bpm_proc_inst i
@@ -248,13 +257,14 @@ with t as (
 )
 select tenant_id,
   count(*) filter (where coalesce(trim(n), '') = '' or n in (dn, proc_def_id, proc_inst_id, sfx)
+                      or (sc is not null and n = ':' || sc)                                   -- 까닭 없는 하위 건
                       or (sfx is not null and position(sfx in coalesce(n, '')) > 0 and not has_pattern)) as mechanical,
   count(*) filter (where dn is not null and n like rtrim(left(dn, 24)) || ' · {%') as ai_fallback_candidate,
   count(*) as total
 from t group by 1 order by 3 desc;
 ```
 
-로컬 결과: 모든 건 684, 기계적 33, 대체 이름 후보 156, 합 189. 회사별로는 개발 회사가 188(32 + 156), 다른 시험 회사가 1 이다.
+로컬 결과(2026-12-25 15:20): 모든 건 700(시험이 만들고 지우는 건 때문에 684~700 사이로 바뀜), 기계적 33(까닭 없는 하위 건 0), 대체 이름 후보 156, 합 189. 회사별로는 개발 회사가 188(32 + 156), 다른 시험 회사가 1 이다.
 
 ### 2. 바꾸기(이름 짓기 단계를 다시 부르는 한 번짜리 도구 · 아직 만들지 않음)
 
@@ -264,7 +274,10 @@ from t group by 1 order by 3 desc;
   2. 후보를 건마다 다시 확인한다.
      - 기계적 이름은 `needs_instance_name` 이 참인지 본다.
      - 대체 이름은 그 건의 첫 DONE 할 일 출력으로 `fallback_semantic_name` 을 다시 셈해 정확히 같을 때만 대상으로 삼는다. `like` 는 후보를 줄이는 데만 쓴다.
-  3. 같은 첫 출력과 건 변수의 이름 언어로 `resolve_instance_name` 을 부른다. 지은 이름이 없으면(모델 실패 · 입력 없음) 그 건은 건너뛴다.
+  3. 같은 첫 출력과 건 변수의 이름 언어로 이름을 짓는다.
+     - 기계적 이름은 `resolve_instance_name` 을 부른다.
+     - 대체 이름은 기계적인 값이 아니어서 `resolve_instance_name` 이 그대로 돌려준다. 그래서 2 에서 확인한 대체 이름은 `generate_instance_name` 을 곧바로 부른다.
+     - 지은 이름이 없으면(모델 실패 · 입력 없음) 그 건은 건너뛴다.
   4. 백업 테이블 `bpm_proc_inst_name_backfill(proc_inst_id, tenant_id, old_name, new_name, at)` 에 먼저 넣는다.
   5. 다음 문장으로 바꾼다. 그 사이 사람이나 다음 단계가 바꾼 이름은 건드리지 않는다.
      ```sql
@@ -291,7 +304,7 @@ update bpm_proc_inst i set proc_inst_name = b.old_name
 ## Risks / Trade-offs
 
 - [대체 이름 대신 정의 이름이 남음] 모델을 오래 못 쓰면 건 이름이 정의 이름 그대로 남는다. → 화면(Lite)은 그동안 「<프로세스> · <시작 시각>」으로 구분해 보이고, 다음 제출 때 다시 짓는다.
-- [이름이 늦게 생김] 이름은 첫 사람 단계 제출 뒤에 생긴다. → 그 전에는 Lite 가 시작 시각으로 구분해 보인다.
+- [이름이 늦게 생김] 이름은 첫 단계 제출 뒤에 생긴다. → 그 전에는 Lite 가 시작 시각으로 구분해 보인다.
 - [병렬 단계의 이름 두 번 짓기] 위 「여러 대일 때」에 적은 대로, 나중 이름이 남는다. 둘 다 뜻 있는 이름이다.
 - [병렬 단계의 덮어쓰기] 작업자 B 가 옛 행(자리 표시 이름)을 읽고, 그 사이 작업자 A 가 새 이름을 저장한 경우다. B 의 이름 짓기가 실패하면 `upsert_process_instance` 가 행을 통째로 쓰면서 자리 표시 이름이 A 의 이름을 덮는다. 이렇게 돌아간 이름은 기계적인 값이다. → 다음 제출에서 다시 지어지므로 스스로 회복된다. 이름 칸만 조건부로 저장하는 일은 행 전체를 쓰는 저장 함수를 바꾸는 일이라 이 change 에서 하지 않았다.
 - [채팅 이름 대체의 낱말 목록] 채팅 이름(`kind: chat`)의 대체 이름은 「만들어 줘」 같은 어미를 낱말 목록으로 자른다. 이것은 이 change 범위 밖(Non-Goals)이며, 다음에 할 일로 남긴다.
@@ -299,7 +312,7 @@ update bpm_proc_inst i set proc_inst_name = b.old_name
 
 ## 결과
 
-- 새로 지어지는 이름은 「<프로세스> · <입력 요약>」이며 그 건의 언어로 지어진다. 옛 uuid 이름은 다음 사람 단계 제출에서 고쳐지고, 대체 이름은 더 저장되지 않는다.
-- 시험: `tests/test_instance_naming.py` 27건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 11건. 전체 `tests` 336 · `polling_service/tests` 360 통과.
+- 새로 지어지는 이름은 「<프로세스> · <입력 요약>」이며 그 건의 언어로 지어진다. 옛 uuid 이름은 다음 단계 제출에서 고쳐지고, 대체 이름은 더 저장되지 않는다.
+- 시험: `tests/test_instance_naming.py` 29건, `polling_service/tests/test_workitem_processor_unit.py` 의 이름 시험 11건. 전체 `tests` 338 · `polling_service/tests` 360 통과.
 - `README.md` 「건 이름」 절에 `name_language` · `/generate-name` 의 칸을 적었다.
 - 지켜볼 것: 운영에서 「이름 == 정의 이름」인 진행 중 건의 수. 모델 실패가 이어지면 이 수가 늘어난다.

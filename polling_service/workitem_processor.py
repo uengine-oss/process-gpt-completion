@@ -4976,7 +4976,8 @@ async def handle_workitem(workitem):
             language=name_language_of(getattr(process_instance, "variables_data", None)) if process_instance else "ko",
             pattern=process_definition_json.get("instanceNamePattern") or "",
             execution_scope=getattr(process_instance, "execution_scope", None) if process_instance else None,
-            context={"roles": workitem.get('assignees', [])},
+            # 역할은 이름만 — 담당자 endpoint(이메일)는 이름에 넣지 않는다(연락처를 빼는 규칙이 이름 형식보다 앞선다)
+            context={"roles": [r.get("name") for r in (workitem.get('assignees') or []) if isinstance(r, dict) and r.get("name")]},
         )
 
         completed_json = {

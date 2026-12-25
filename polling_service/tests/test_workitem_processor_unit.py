@@ -1571,16 +1571,20 @@ async def test_instance_name_language_survives_the_variables_being_mapped(wiproc
 
 @pytest.mark.asyncio
 async def test_instance_name_pattern_goes_to_the_naming_step(wiproc, monkeypatch):
-    model = _NamingModel(f"QT-{_NAME_UUID}")
+    inst_id = f"quote.{_NAME_UUID}"
+    model = _NamingModel(f"uEngine_견적_{inst_id}")  # 60자가 넘는 형식 이름 — 잘리지 않는다
     seen = _naming_harness(wiproc, monkeypatch, current_name="견적", model=model)
     monkeypatch.setattr(wiproc, "fetch_process_definition_by_version",
                         lambda *_a, **_k: {"processDefinitionName": "견적", "gateways": [], "events": [],
-                                           "instanceNamePattern": "QT-<%=instance.instanceId%>"})
+                                           "instanceNamePattern": "uEngine_견적_<%=instance.instanceId%>"})
 
     await wiproc.handle_workitem(_person_workitem())
 
-    assert seen["instance_name"] == f"QT-{_NAME_UUID}"
-    assert "QT-<%=instance.instanceId%>" in model.prompts[0]
+    assert seen["instance_name"] == f"uEngine_견적_{inst_id}"
+    (prompt,) = model.prompts
+    assert "uEngine_견적_<%=instance.instanceId%>" in prompt
+    assert inst_id in prompt                       # 인스턴스 id 는 엔진의 id 그대로
+    assert '"영업"' in prompt and '"kim"' not in prompt  # 역할은 이름만 — 담당자 endpoint 는 넘기지 않는다
 
 
 @pytest.mark.asyncio

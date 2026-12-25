@@ -140,6 +140,34 @@ def test_a_name_pattern_is_given_to_the_naming_step_with_the_values_it_may_ask_f
     (prompt,) = model.prompts
     assert "uEngine_<%=instance.instanceId%>" in prompt
     assert UUID in prompt
+    # 연락처를 빼는 규칙이 형식보다 앞선다
+    assert "연락처를 빼는 규칙이 형식보다 앞섭니다" in prompt
+
+
+def test_a_pattern_name_with_the_real_instance_id_is_not_cut_and_kept_afterwards():
+    # 실제 꼴의 인스턴스 id(<정의 id>.<uuid>) — 형식 이름이 60자를 넘어도 잘리지 않고, 다음 단계에서 다시 짓지 않는다
+    pattern = "uEngine_<%=instance.instanceId%>"
+    full = f"uEngine_{INST}"
+    assert len(full) > 60
+    model = RecordingModel(f'{{"name":"{full}"}}')
+    name = asyncio.run(resolve_instance_name(
+        model, current_name=DEF_NAME, process_name=DEF_NAME, definition_id=DEF_ID, instance_id=INST,
+        source={"company": "가나정밀"}, pattern=pattern))
+    assert name == full
+    assert f'"instance.instanceId": "{INST}"' in model.prompts[0]
+    again = RecordingModel()
+    assert asyncio.run(resolve_instance_name(
+        again, current_name=full, process_name=DEF_NAME, definition_id=DEF_ID, instance_id=INST,
+        source={"company": "가나정밀"}, pattern=pattern)) == full
+    assert again.prompts == []
+
+
+def test_a_pattern_names_the_case_even_without_input():
+    model = RecordingModel(f'{{"name":"uEngine_{INST}"}}')
+    assert asyncio.run(generate_instance_name(
+        model, source={}, process_name=DEF_NAME, pattern="uEngine_<%=instance.instanceId%>",
+        context={"instance.instanceId": INST})) == f"uEngine_{INST}"
+    assert len(model.prompts) == 1
 
 
 def test_naming_without_ai_returns_nothing_instead_of_a_mechanical_name():

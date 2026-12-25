@@ -186,7 +186,8 @@ def _instance_prompt(*, process_name: str, source_text: str, language: str, patt
         values_block = f"Values of this case:\n{context_text}\n\n" if context_text else ""
         pattern_rule = (
             f'- The process defines a name pattern: "{pattern}". Follow it exactly instead of the shape above; fill each <%= ... %> slot from the values below '
-            "(instance.instanceId, definition.id, roles.<role>.endpoint) or from the input, and add nothing the pattern does not ask for.\n"
+            "(instance.instanceId, definition.id, definition.name, the roles' names) or from the input, and add nothing the pattern does not ask for. "
+            "Leaving out contact details comes first: a slot that asks for an e-mail address, a phone number or an address is filled with the role's name instead.\n"
             if pattern else ""
         )
         return f"""You name one case (process instance) in a work list so people can tell it apart from the other cases of the same process.
@@ -204,7 +205,8 @@ Combine the process name "{process_name}" with what this case is about, as "<pro
     values_block = f"이 건의 값:\n{context_text}\n\n" if context_text else ""
     pattern_rule = (
         f'- 이 프로세스는 이름 형식을 정해 두었습니다: "{pattern}". 위 형식 대신 그 형식을 그대로 따르고, <%= ... %> 자리는 아래 값'
-        "(instance.instanceId · definition.id · roles.<역할>.endpoint)이나 입력에서 채웁니다. 형식에 없는 말은 덧붙이지 않습니다.\n"
+        "(instance.instanceId · definition.id · definition.name · 역할 이름)이나 입력에서 채웁니다. 형식에 없는 말은 덧붙이지 않습니다. "
+        "연락처를 빼는 규칙이 형식보다 앞섭니다 — 이메일 · 전화번호 · 주소를 달라는 자리는 그 역할의 이름으로 채웁니다.\n"
         if pattern else ""
     )
     return f"""당신은 업무 목록에서 한 건(프로세스 인스턴스)의 이름을 짓는 도우미입니다. 같은 프로세스의 다른 건들과 이름만 보고 구분할 수 있어야 합니다.
@@ -247,7 +249,9 @@ async def generate_instance_name(
         pattern=pattern_text,
         context=context or {},
     )
-    return await _ask_for_name(model, prompt, max_length=70 if lang == "en" else 50)
+    # 이름 형식이 있으면 형식이 정한 길이를 따른다(인스턴스 id 를 넣는 형식은 60자를 넘는다 — 잘리면 형식이 깨진다)
+    max_length = 160 if pattern_text else (70 if lang == "en" else 50)
+    return await _ask_for_name(model, prompt, max_length=max_length)
 
 
 async def resolve_instance_name(
@@ -285,6 +289,7 @@ async def resolve_instance_name(
         process_name=process_name,
         language=language,
         pattern=pattern_text,
+        # instance.instanceId 는 엔진의 인스턴스 id 그대로(<정의 id>.<uuid>)
         context={"instance.instanceId": instance_id, "definition.id": definition_id, "definition.name": process_name, **(context or {})},
     )
     return generated or current or str(process_name or "").strip()
