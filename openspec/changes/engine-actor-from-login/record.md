@@ -4,6 +4,7 @@
 
 - 2026-12-27 엔진을 부르는 곳을 저장소마다 원격의 기본 가지로 읽어 정리했다. 결과는 design.md 「부르는 곳과 새 기준」에 있다.
 - 스펙 초안 · 설계 · 할 일을 썼다. 구현은 승인 뒤에 한다.
+- 설계 검토용 초안 PR: https://github.com/uengine-oss/process-gpt-completion/pull/12
 
 ## 하지 않은 것
 
