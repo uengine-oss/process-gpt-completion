@@ -53,6 +53,70 @@ uv run main.py
 http://localhost:54323
 ```
 
+## 사내 로그인(SSO) 교환
+
+앞단 프록시에서 사내 로그인을 마친 사용자를 Process GPT 토큰으로 바꿔 주는 기능(`/auth/sso/exchange`)이다. 기본은 꺼짐이고, 쓰는 설치만 켠다.
+
+### 켜는 방법
+
+1. 열쇠를 만든다. 32자 이상이어야 한다.
+
+   ```
+   openssl rand -hex 32
+   ```
+
+2. 서버에 설정을 넣고 다시 띄운다. 열쇠는 비밀값 저장소(k8s Secret 등)에 둔다.
+
+   | 설정 | 값 |
+   | --- | --- |
+   | `SSO_EXCHANGE_ENABLED` | `true` 일 때만 켜진다 |
+   | `SSO_EXCHANGE_PROXY_KEY` | 프록시와 함께 쓰는 열쇠. 비었거나 32자보다 짧으면 켜지지 않고, 서버를 띄울 때 까닭을 기록에 남긴다 |
+
+   토큰은 다른 로그인과 같은 `SUPABASE_JWT_SECRET` 으로 서명한다. 이 값도 있어야 한다. 운영 설치는 `ENV=production` 을 적는다. 그래야 로그인 쿠키에 `Secure` 가 붙는다.
+
+3. 프록시가 `/auth/sso/exchange` 요청에 아래 머리글을 붙이게 한다. 값은 모두 프록시가 정한다. 같은 이름의 머리글이 이미 있으면 덧붙이지 말고 바꾸고, 값이 없는 항목은 지운다.
+
+   | 머리글 | 값 |
+   | --- | --- |
+   | `X-SSO-Proxy-Key` | `SSO_EXCHANGE_PROXY_KEY` 와 같은 값 |
+   | `X-Playground-EmployeeNo` | 사번(필수) |
+   | `X-Playground-Email` | 메일(필수) |
+   | `X-Playground-Username` | 이름(URL 인코딩) |
+   | `X-Playground-Org-Code` | 조직 코드 |
+   | `X-Playground-Org-Name` | 조직 이름(URL 인코딩) |
+
+   로그인할 회사(테넌트)는 신원 머리글이 아니라 서버가 다른 요청에서 쓰는 것과 같은 기준으로 정한다. 회사가 하나인 설치는 `DEFAULT_TENANT_ID` 를 적는다. 적지 않으면 프록시가 정한 `X-Forwarded-Host`(없으면 `X-Tenant-Id`)의 첫 마디를 쓴다. 둘 다 없으면 `localhost` 다. 이 두 머리글도 프록시가 정한다.
+
+   nginx 라면 `proxy_set_header` 가 같은 이름의 머리글을 바꿔 준다.
+
+### 응답
+
+| 상태 | `redirect_to` 가 없을 때 | `redirect_to` 가 있을 때 |
+| --- | --- | --- |
+| 꺼짐 | 403 `{"status": "disabled"}` | 303, `sso_status=disabled` 를 붙여 돌려보냄 |
+| 열쇠가 다르거나 없음 | 403 `{"status": "denied"}` | 303, `sso_status=denied` 를 붙여 돌려보냄 |
+| 로그인됨 | 200, 토큰과 쿠키 | 303, 쿠키와 함께 그 주소로 |
+
+위 두 줄에서는 토큰을 내지 않고 기존 로그인 쿠키도 그대로 둔다. `redirect_to` 가 화면의 `/auth` 이면 로그인 화면 `/auth/login` 으로 보낸다.
+
+### 이미 쓰던 설치를 올릴 때
+
+기본이 꺼짐이므로, 설정 없이 올리면 사내 로그인 대신 보통 로그인 화면이 나온다. 다음 차례로 올린다.
+
+1. 열쇠를 만들어 프록시에 `X-SSO-Proxy-Key` 를 먼저 넣는다.
+2. 서버에 `SSO_EXCHANGE_ENABLED=true` 와 `SSO_EXCHANGE_PROXY_KEY` 를 넣고 새 버전을 올린다.
+3. 사내 로그인으로 한 번 들어가 확인한다.
+
+이미 만들어진 계정과 권한은 그대로다. 이미 로그인한 사람의 토큰은 이 설정의 영향을 받지 않는다. 열쇠를 바꿀 때는 프록시와 서버를 함께 바꾼다.
+
+### 로컬 개발
+
+프록시 없이 시험하려면 위 설정에 `SSO_EXCHANGE_LOCAL_IDENTITY=true` 를 더하고 `ENV` 를 `dev`(또는 `development` · `local` · `test`)로 적는다. 빠진 신원 값을 `LOCAL_SSO_EMPLOYEE_NO` · `LOCAL_SSO_EMAIL` · `LOCAL_SSO_USERNAME` · `LOCAL_SSO_ORG_CODE` · `LOCAL_SSO_ORG_NAME` 또는 정해 둔 보기 값으로 채운다. 열쇠 머리글은 이때도 필요하다.
+
+```
+http POST localhost:8000/auth/sso/exchange X-SSO-Proxy-Key:$SSO_EXCHANGE_PROXY_KEY
+```
+
 # API Test
 
 ```

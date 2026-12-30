@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import os
 import time
 import uuid
@@ -31,6 +32,19 @@ AUTH_TIMEOUT_SECONDS = 5
 DEFAULT_AUTH_TOKEN_EXPIRY_SECONDS = 3600
 SSO_EXCHANGE_STATUS_AUTHENTICATED = "authenticated"
 SSO_EXCHANGE_STATUS_SUPABASE_NOT_CONFIGURED = "supabase_not_configured"
+SSO_EXCHANGE_STATUS_DISABLED = "disabled"
+SSO_EXCHANGE_STATUS_DENIED = "denied"
+SSO_EXCHANGE_MESSAGES = {
+    SSO_EXCHANGE_STATUS_DISABLED: "SSO exchange is not enabled",
+    SSO_EXCHANGE_STATUS_DENIED: "SSO exchange proxy key was not accepted",
+}
+# 교환을 켜는 설정. 켜는 방법은 README 의 「사내 로그인(SSO) 교환」에 있다.
+SSO_EXCHANGE_ENABLED_ENV = "SSO_EXCHANGE_ENABLED"
+SSO_EXCHANGE_PROXY_KEY_ENV = "SSO_EXCHANGE_PROXY_KEY"
+SSO_EXCHANGE_LOCAL_IDENTITY_ENV = "SSO_EXCHANGE_LOCAL_IDENTITY"
+SSO_EXCHANGE_PROXY_KEY_MIN_LENGTH = 32
+SSO_HEADER_PROXY_KEY = "x-sso-proxy-key"
+LOCAL_ENV_NAMES = {"dev", "development", "local", "test"}
 SSO_HEADER_EMPLOYEE_NO = "x-playground-employeeno"
 SSO_HEADER_EMAIL = "x-playground-email"
 SSO_HEADER_USERNAME = "x-playground-username"
@@ -183,7 +197,9 @@ def _validate_redirect_target(redirect_to: Optional[str]) -> Optional[str]:
     target = redirect_to.strip()
     if not target:
         return None
-    if not target.startswith("/") or target.startswith("//"):
+    # 주소 해석기마다 역슬래시와 제어 문자를 다르게 읽으므로 받지 않는다.
+    has_ambiguous_character = "\\" in target or any(ord(char) < 32 or ord(char) == 127 for char in target)
+    if not target.startswith("/") or target.startswith("//") or has_ambiguous_character:
         raise HTTPException(status_code=400, detail="redirect_to must be a relative path")
     return target
 
@@ -195,8 +211,65 @@ def _append_sso_status_to_redirect_target(redirect_to: str, status: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query_items), parsed.fragment))
 
 
-def _is_local_development() -> bool:
-    return os.getenv("ENV") != "production"
+def _to_login_target(redirect_to: str) -> str:
+    """화면의 SSO 관문(/auth)은 로그인 양식이 없는 자리라, 그 아래의 로그인 화면으로 바꾼다."""
+    parsed = urlsplit(redirect_to)
+    path = parsed.path.rstrip("/")
+    if not path.endswith("/auth"):
+        return redirect_to
+    return urlunsplit((parsed.scheme, parsed.netloc, f"{path}/login", parsed.query, parsed.fragment))
+
+
+def _get_sso_exchange_proxy_key() -> Optional[str]:
+    """교환을 켰고 열쇠도 쓸 만할 때만 열쇠를 돌려준다. None 이면 꺼진 것으로 다룬다."""
+    if not _normalize_bool(os.getenv(SSO_EXCHANGE_ENABLED_ENV)):
+        return None
+    proxy_key = (os.getenv(SSO_EXCHANGE_PROXY_KEY_ENV) or "").strip()
+    if len(proxy_key) < SSO_EXCHANGE_PROXY_KEY_MIN_LENGTH:
+        return None
+    return proxy_key
+
+
+def _matches_sso_proxy_key(request: Request, proxy_key: str) -> bool:
+    # 머리글 값은 latin-1 로 풀려 오므로 받은 바이트로 되돌려 견준다.
+    provided_key = (request.headers.get(SSO_HEADER_PROXY_KEY) or "").encode("latin-1").strip()
+    return hmac.compare_digest(provided_key, proxy_key.encode("utf-8"))
+
+
+def _build_sso_unavailable_response(status: str, redirect_to: Optional[str]):
+    """토큰 없이 보통 로그인으로 잇는다. 이미 있는 로그인 쿠키는 건드리지 않는다."""
+    if redirect_to:
+        return RedirectResponse(
+            url=_append_sso_status_to_redirect_target(_to_login_target(redirect_to), status),
+            status_code=303,
+        )
+    return JSONResponse(
+        status_code=403,
+        content={"status": status, "message": SSO_EXCHANGE_MESSAGES[status]},
+    )
+
+
+def _uses_local_sso_identity() -> bool:
+    return (
+        _normalize_bool(os.getenv(SSO_EXCHANGE_LOCAL_IDENTITY_ENV))
+        and (os.getenv("ENV") or "").strip().lower() in LOCAL_ENV_NAMES
+    )
+
+
+def _report_sso_exchange_settings() -> None:
+    """설정이 서로 맞지 않을 때만 서버를 띄울 때 한 번 알린다. 값은 남기지 않는다."""
+    if not _normalize_bool(os.getenv(SSO_EXCHANGE_ENABLED_ENV)):
+        return
+    if _get_sso_exchange_proxy_key() is None:
+        print(
+            f"[auth-exchange] SSO exchange stays off: {SSO_EXCHANGE_PROXY_KEY_ENV} must be at least "
+            f"{SSO_EXCHANGE_PROXY_KEY_MIN_LENGTH} characters"
+        )
+    if _normalize_bool(os.getenv(SSO_EXCHANGE_LOCAL_IDENTITY_ENV)) and not _uses_local_sso_identity():
+        print(
+            f"[auth-exchange] {SSO_EXCHANGE_LOCAL_IDENTITY_ENV} is ignored: ENV must be one of "
+            f"{', '.join(sorted(LOCAL_ENV_NAMES))}"
+        )
 
 
 def _get_local_sso_identity_defaults() -> Dict[str, str]:
@@ -216,7 +289,7 @@ def _extract_sso_identity(request: Request) -> Dict[str, str]:
     org_code = (request.headers.get(SSO_HEADER_ORG_CODE) or "").strip()
     org_name = unquote((request.headers.get(SSO_HEADER_ORG_NAME) or "").strip())
 
-    if _is_local_development():
+    if _uses_local_sso_identity():
         local_defaults = _get_local_sso_identity_defaults()
         employee_no = employee_no or local_defaults["employee_no"]
         email = email or local_defaults["email"]
@@ -726,13 +799,20 @@ async def combine_input_with_user_info(request: Request):
 
 
 async def exchange_sso_token(request: Request):
+    redirect_to = _validate_redirect_target(request.query_params.get("redirect_to"))
+
+    proxy_key = _get_sso_exchange_proxy_key()
+    if proxy_key is None:
+        return _build_sso_unavailable_response(SSO_EXCHANGE_STATUS_DISABLED, redirect_to)
+    if not _matches_sso_proxy_key(request, proxy_key):
+        return _build_sso_unavailable_response(SSO_EXCHANGE_STATUS_DENIED, redirect_to)
+
     tenant_id = subdomain_var.get()
     if not isinstance(tenant_id, str) or not tenant_id.strip():
         raise HTTPException(status_code=400, detail="tenant_id is not resolved for this request")
 
     tenant_id = tenant_id.strip()
     identity = _extract_sso_identity(request)
-    redirect_to = _validate_redirect_target(request.query_params.get("redirect_to"))
 
     if not _has_supabase_client():
         if redirect_to:
@@ -917,6 +997,7 @@ async def handle_refresh_role_token(request: Request):
 
 
 def add_routes_to_app(app) :
+    _report_sso_exchange_settings()
     app.add_api_route("/set-tenant", combine_input_with_tenant_id, methods=["POST"])
     app.add_api_route("/create-user", combine_input_with_new_user_info, methods=["POST"])
     app.add_api_route("/invite-user", combine_input_with_invite_user_info, methods=["POST"])
